@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Buku Islamic Worldview — Sekolah Dasar Quran Nufais</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Latar gradasi + bola cahaya (efek glass) -->
+  <div class="bg-orbs" aria-hidden="true">
+    <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+  </div>
+
+  <!-- ================= LOGIN ================= -->
+  <section id="login-view" class="login-wrap hidden">
+    <div class="glass login-card">
+      <div class="logo-badge">📚</div>
+      <h1>Buku Islamic Worldview</h1>
+      <p class="muted">Sekolah Dasar Quran Nufais</p>
+      <form id="login-form" autocomplete="off">
+        <label for="pin-input">PIN Admin</label>
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="••••••" required>
+        <button class="btn btn-gold btn-block" type="submit">Masuk</button>
+      </form>
+      <p id="login-msg" class="login-msg"></p>
+    </div>
+  </section>
+
+  <!-- ================= APLIKASI ================= -->
+  <div id="app-view" class="app hidden">
+    <aside id="sidebar" class="sidebar glass">
+      <div class="brand">
+        <div class="brand-icon">📚</div>
+        <div>
+          <strong>Buku Islamic<br>Worldview</strong>
+          <small>Sekolah Dasar Quran Nufais</small>
+        </div>
+      </div>
+      <nav id="nav" class="nav"></nav>
+      <button id="btn-logout" class="btn btn-ghost btn-block">⎋ Keluar</button>
+    </aside>
+
+    <div class="main">
+      <header class="topbar glass">
+        <button id="btn-menu" class="icon-btn only-mobile" aria-label="Menu">☰</button>
+        <div class="topbar-title">
+          <h2 id="page-title">Dashboard</h2>
+          <p id="page-sub" class="muted small"></p>
+        </div>
+        <div class="topbar-right"><span id="gemini-badge" class="badge"></span></div>
+      </header>
+      <main id="page" class="page"></main>
+    </div>
+  </div>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+  <div id="loading" class="loading hidden">
+    <div class="glass loading-box"><div class="spinner"></div><p id="loading-text">Memuat...</p></div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/pages.js"></script>
+</body>
+</html>
