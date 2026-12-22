@@ -8,7 +8,7 @@ Pages.segera = (el, menu) => {
     <div class="glass card empty">
       <div class="empty-ic">${menu.icon || '🔒'}</div>
       <h3>${esc(menu.label)}</h3>
-      <p class="muted">Menu ini dibangun pada <b>Tahap ${menu.tahap}</b>. Saat ini aplikasi berada di Tahap ${TAHAP_AKTIF}.</p>
+      <p class="muted">Menu ini menyusul setelah buku pertama selesai. Untuk sekarang, gunakan <b>Daftar Buku → Editor → Cetak</b>.</p>
       <a href="#/dashboard" class="btn btn-ghost">← Kembali ke Dashboard</a>
     </div>`;
 };
@@ -27,13 +27,13 @@ Pages.dashboard = async (el) => {
   const totalTarget = mapel.length * 6;
 
   const statusBuku = (idm, k) => b.buku.find(x => x.id_mapel === idm && Number(x.kelas) === k);
-  const STATUS_CLS = { 'Outline': 's-outline', 'Draf AI': 's-draf', 'Diedit': 's-edit', 'Final': 's-final', 'Dicetak': 's-cetak' };
+  const STATUS_CLS = { 'Baru': 's-none', 'Outline': 's-outline', 'Draf AI': 's-draf', 'Diedit': 's-edit', 'Final': 's-final', 'Dicetak': 's-cetak' };
 
   const langkah = [
     { ok: b.geminiSiap, t: 'Isi API key Gemini', href: '#/pengaturan' },
     { ok: mapel.every(m => (b.stat[m.id_mapel]?.cp || 0) > 0), t: `Lengkapi CP untuk ${mapel.length} mapel aktif`, href: '#/cptp' },
     { ok: mapel.every(m => (b.stat[m.id_mapel]?.tp[fokus] || 0) > 0), t: `Susun TP kelas ${fokus} untuk semua mapel aktif`, href: '#/cptp' },
-    { ok: false, t: 'Mulai menyusun buku (Tahap 2)', href: '#/buku' }
+    { ok: b.buku.length > 0, t: 'Buat buku pertama di Daftar Buku', href: '#/buku' }
   ];
 
   el.innerHTML = `
@@ -57,7 +57,8 @@ Pages.dashboard = async (el) => {
                   const bk = statusBuku(m.id_mapel, k);
                   const blmMulai = k < Number(m.kelas_mulai || 1);
                   const label = blmMulai ? '—' : (bk ? bk.status : 'Belum');
-                  return `<td class="${k === fokus ? 'fokus' : ''}"><span class="cell ${bk ? STATUS_CLS[bk.status] || '' : 's-none'}">${esc(label)}</span></td>`;
+                  const sel = `<span class="cell ${bk ? STATUS_CLS[bk.status] || '' : 's-none'}">${esc(label)}</span>`;
+                  return `<td class="${k === fokus ? 'fokus' : ''}">${bk ? `<a href="#/editor?id=${esc(bk.id_buku)}" title="Buka editor">${sel}</a>` : sel}</td>`;
                 }).join('')}
               </tr>`).join('') || `<tr><td colspan="7" class="muted">Belum ada mapel aktif.</td></tr>`}
             </tbody>

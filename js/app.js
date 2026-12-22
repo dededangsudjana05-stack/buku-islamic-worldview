@@ -1,7 +1,7 @@
 // ============================================
 // APP SHELL — state, router, login, UI helper
 // ============================================
-const TAHAP_AKTIF = 1;
+const TAHAP_AKTIF = 4;
 
 const MENU = [
   { id: 'dashboard',  label: 'Dashboard',          icon: '🏠', tahap: 1, sub: 'Ringkasan progres penyusunan buku' },
@@ -9,14 +9,13 @@ const MENU = [
   { id: 'cptp',       label: 'CP & TP',            icon: '🎯', tahap: 1, sub: 'Capaian dan Tujuan Pembelajaran per fase dan kelas' },
   { id: 'kerangka',   label: 'Kerangka Baku',      icon: '🧩', tahap: 1, sub: 'Pola bab dan bagian buku yang dipakai semua mapel' },
   { group: 'Penyusunan Buku' },
-  { id: 'referensi',  label: 'Referensi Pola',     icon: '📎', tahap: 2, sub: 'Contoh outline/buku untuk ditiru AI' },
-  { id: 'brainstorm', label: 'Brainstorming',      icon: '✨', tahap: 2, sub: 'Ide materi sesuai usia dan TP' },
   { id: 'buku',       label: 'Daftar Buku',        icon: '📚', tahap: 2, sub: 'Semua buku dan pembuatan buku baru' },
-  { id: 'editor',     label: 'Editor Buku',        icon: '✍️', tahap: 3, sub: 'Tulis dan edit isi bab' },
-  { id: 'soal',       label: 'Bank Soal',          icon: '📝', tahap: 3, sub: 'Soal latihan per bab' },
-  { id: 'aset',       label: 'Aset Gambar',        icon: '🖼️', tahap: 3, sub: 'Ilustrasi, foto, dan logo' },
-  { id: 'sampul',     label: 'Sampul & Tata Letak', icon: '🎨', tahap: 4, sub: 'Desain sampul, huruf, ukuran' },
+  { id: 'editor',     label: 'Editor Buku',        icon: '✍️', tahap: 3, sub: 'Outline, isi bab, soal, dan bagian buku' },
   { id: 'cetak',      label: 'Cetak & Ekspor',     icon: '🖨️', tahap: 4, sub: 'PDF, Word, dan kirim email' },
+  { id: 'referensi',  label: 'Referensi Pola',     icon: '📎', tahap: 5, sub: 'Contoh outline/buku untuk ditiru AI' },
+  { id: 'brainstorm', label: 'Brainstorming',      icon: '✨', tahap: 5, sub: 'Ide materi sesuai usia dan TP' },
+  { id: 'aset',       label: 'Aset Gambar',        icon: '🖼️', tahap: 5, sub: 'Ilustrasi, foto, dan logo' },
+  { id: 'sampul',     label: 'Sampul Kustom',      icon: '🎨', tahap: 5, sub: 'Desain sampul bergambar' },
   { group: 'Sistem' },
   { id: 'pengaturan', label: 'Pengaturan',         icon: '⚙️', tahap: 1, sub: 'Sekolah, ukuran buku, AI Gemini, dan PIN' }
 ];
@@ -39,6 +38,8 @@ function esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+function hashParam(k) { return new URLSearchParams(location.hash.split('?')[1] || '').get(k); }
+function go(route, params) { const q = params ? '?' + new URLSearchParams(params).toString() : ''; location.hash = '#/' + route + q; }
 function isTrue(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
 function kelasFase(f) { return { A: [1, 2], B: [3, 4], C: [5, 6] }[f] || []; }
 function faseKelas(k) { k = Number(k); return k <= 2 ? 'A' : k <= 4 ? 'B' : 'C'; }
@@ -206,7 +207,7 @@ const App = {
       const kunci = m.tahap > TAHAP_AKTIF;
       return `<a href="#/${m.id}" class="nav-item ${State.route === m.id ? 'active' : ''} ${kunci ? 'locked' : ''}">
         <span class="nav-ic">${m.icon}</span><span>${esc(m.label)}</span>
-        ${kunci ? `<span class="nav-tag">T${m.tahap}</span>` : ''}
+        ${kunci ? `<span class="nav-tag">Segera</span>` : ''}
       </a>`;
     }).join('');
   },

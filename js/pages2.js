@@ -1,0 +1,541 @@
+// ============================================
+// HALAMAN: DAFTAR BUKU, EDITOR, CETAK
+// ============================================
+const STATUS_BUKU_CLS = { 'Baru': 's-none', 'Outline': 's-outline', 'Draf AI': 's-draf', 'Diedit': 's-edit', 'Final': 's-final', 'Dicetak': 's-cetak' };
+const STATUS_BAB_CLS = { 'Kosong': 's-none', 'Draf AI': 's-draf', 'Diedit': 's-edit', 'Final': 's-final' };
+const loadingCard = (t = 'Memuat...') => `<div class="glass card empty"><div class="spinner sm"></div><p class="muted">${esc(t)}</p></div>`;
+
+function kartuBuku(b) {
+  const m = cariMapel(b.id_mapel) || {};
+  const persen = Number(b.persen_progres || 0);
+  return `
+    <div class="glass card mapel-card book-card" style="--c:${esc(m.warna_tema || '#2A9D8F')}">
+      <div class="mapel-top"><span class="mapel-badge">${esc(m.singkatan || '?')} · Kelas ${esc(b.kelas)}</span>
+        <span class="cell ${STATUS_BUKU_CLS[b.status] || ''}">${esc(b.status)}</span></div>
+      <h3>${esc(b.judul)}</h3>
+      <p class="muted small">${esc(b.subjudul || '')}</p>
+      <div class="bar-row"><span>${b.bab_selesai ?? '-'}/${b.jumlah_bab ?? '-'}</span><div class="bar"><i style="width:${persen}%;background:${esc(m.warna_tema || '#2A9D8F')}"></i></div><b>${persen}%</b></div>
+      <div class="card-actions">
+        <a class="btn btn-gold btn-sm" href="#/editor?id=${esc(b.id_buku)}">✍️ Editor</a>
+        <a class="btn btn-ghost btn-sm" href="#/cetak?id=${esc(b.id_buku)}">🖨️ Cetak</a>
+        <button class="btn btn-ghost btn-sm danger-text" data-del-buku="${esc(b.id_buku)}">🗑</button>
+      </div>
+    </div>`;
+}
+
+// ============================================
+// DAFTAR BUKU
+// ============================================
+Pages.buku = async (el) => {
+  el.innerHTML = loadingCard('Memuat daftar buku...');
+  let list = (await API.call('listBuku')).data;
+
+  const draw = () => {
+    el.innerHTML = `
+      <div class="toolbar"><p class="muted">Satu buku = satu mapel × satu kelas × satu tahun ajaran.</p>
+        <button class="btn btn-gold" id="add-buku">＋ Buat Buku Baru</button></div>
+      ${list.length ? `<div class="grid cards">${list.map(kartuBuku).join('')}</div>` :
+        `<div class="glass card empty"><div class="empty-ic">📚</div><h3>Belum ada buku</h3>
+         <p class="muted">Mulai dengan buku pertama, misalnya <b>Matematika Kelas 1</b>.</p></div>`}`;
+    $('#add-buku', el).onclick = formBuku;
+    $$('[data-del-buku]', el).forEach(b => b.onclick = async () => {
+      const bk = list.find(x => x.id_buku === b.dataset.delBuku);
+      if (!(await confirmDialog(`Hapus buku "${bk.judul}" beserta semua bab dan isinya? Tidak bisa dibatalkan.`))) return;
+      try { await API.call('deleteBuku', { id_buku: bk.id_buku }, { loading: 'Menghapus buku...' }); list = list.filter(x => x !== bk); toast('Buku dihapus.'); draw(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  };
+
+  const formBuku = () => {
+    const fokus = Number(State.boot.pengaturan.KELAS_FOKUS || 1);
+    openModal({
+      title: 'Buat Buku Baru',
+      body: `<div class="form-grid">
+        <label>Mapel<select name="id_mapel">${mapelAktif().map(m => `<option value="${esc(m.id_mapel)}">${esc(m.nama_mapel)}</option>`).join('')}</select></label>
+        <label>Kelas<select name="kelas">${[1, 2, 3, 4, 5, 6].map(k => `<option ${k === fokus ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label class="span2">Judul buku <small class="muted">(kosongkan → otomatis "Mapel untuk Kelas n")</small><input name="judul" placeholder="mis. Asyiknya Belajar Matematika"></label>
+        <label class="span2">Subjudul <small class="muted">(opsional)</small><input name="subjudul" placeholder="Buku Siswa · Sekolah Dasar Quran Nufais"></label>
+      </div>`,
+      buttons: [{ label: 'Batal' }, { label: 'Buat Buku', cls: 'btn-gold', onClick: async (md) => {
+        const r = await API.call('createBuku', formData(md.el), { loading: 'Membuat buku...' });
+        toast(r.message);
+        go('editor', { id: r.data.id_buku });
+      } }]
+    });
+  };
+  draw();
+};
+
+// ============================================
+// EDITOR BUKU
+// ============================================
+Pages.editor = async (el) => {
+  const id = hashParam('id');
+  if (!id) {
+    el.innerHTML = loadingCard();
+    const list = (await API.call('listBuku')).data;
+    el.innerHTML = list.length
+      ? `<p class="muted">Pilih buku yang ingin dikerjakan:</p><div class="grid cards">${list.map(kartuBuku).join('')}</div>`
+      : `<div class="glass card empty"><div class="empty-ic">✍️</div><h3>Belum ada buku</h3><a class="btn btn-gold" href="#/buku">＋ Buat buku dulu</a></div>`;
+    return;
+  }
+
+  el.innerHTML = loadingCard('Membuka buku...');
+  let B = (await API.call('getBuku', { id_buku: id })).data;
+  let pilih = hashParam('bab') || (B.bab[0]?.id_bab) || 'outline';
+  const tpMap = () => Object.fromEntries(B.tp.map(t => [t.id_tp, t]));
+
+  const setPilih = (v) => { pilih = v; history.replaceState(null, '', `#/editor?id=${id}&bab=${v}`); drawSide(); drawMain(); };
+
+  el.innerHTML = `
+    <div class="editor-grid">
+      <aside class="glass card editor-side" id="ed-side"></aside>
+      <section class="editor-main" id="ed-main"></section>
+    </div>`;
+  const side = $('#ed-side', el), main = $('#ed-main', el);
+
+  // ---------- Panel kiri: daftar bab ----------
+  const drawSide = () => {
+    const m = B.mapel;
+    side.innerHTML = `
+      <div class="ed-book" style="--c:${esc(m.warna_tema)}">
+        <span class="mapel-badge">${esc(m.singkatan)} · Kelas ${esc(B.buku.kelas)}</span>
+        <h3>${esc(B.buku.judul)}</h3>
+        <div class="bar-row"><span>${esc(B.buku.status)}</span><div class="bar"><i style="width:${Number(B.buku.persen_progres || 0)}%;background:${esc(m.warna_tema)}"></i></div><b>${Number(B.buku.persen_progres || 0)}%</b></div>
+        <button class="btn btn-ghost btn-sm" id="ed-info">⚙ Judul & ukuran</button>
+      </div>
+      <div class="nav-group">Bab</div>
+      <ul class="bab-list">
+        ${B.bab.map((b, i) => `
+          <li class="${pilih === b.id_bab ? 'active' : ''}" data-bab="${esc(b.id_bab)}">
+            <span class="bab-no">${esc(b.no_bab)}</span>
+            <span class="grow">${esc(b.judul_bab)}${b.dalil_belum ? `<small class="warn-text">⚠ ${b.dalil_belum} dalil belum dicek</small>` : ''}</span>
+            <span class="cell ${STATUS_BAB_CLS[b.status] || ''}">${esc(b.status)}</span>
+            <span class="sort-btns"><button class="icon-btn sm" data-up="${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button class="icon-btn sm" data-dn="${i}" ${i === B.bab.length - 1 ? 'disabled' : ''}>▼</button></span>
+          </li>`).join('') || `<li class="muted small">Belum ada bab.</li>`}
+      </ul>
+      <div class="side-actions">
+        <button class="btn btn-ghost btn-sm" id="ed-add-bab">＋ Bab</button>
+        <button class="btn btn-ghost btn-sm ${pilih === 'outline' ? 'active-btn' : ''}" id="ed-outline">✨ Outline AI</button>
+      </div>
+      <div class="nav-group">Buku</div>
+      <ul class="bab-list">
+        <li class="${pilih === 'bagian' ? 'active' : ''}" data-bab="bagian"><span class="bab-no">📄</span><span class="grow">Bagian awal & akhir</span></li>
+      </ul>
+      ${B.belumTercakup.length ? `<div class="warn-box">⚠ ${B.belumTercakup.length} TP belum masuk bab mana pun: ${B.belumTercakup.map(t => esc(t.kode_tp)).join(', ')}</div>` : (B.bab.length ? `<div class="ok-box">✅ Semua TP sudah tercakup.</div>` : '')}
+      <a class="btn btn-gold btn-block" href="#/cetak?id=${esc(id)}">🖨️ Ke halaman Cetak</a>`;
+
+    $$('[data-bab]', side).forEach(li => li.onclick = (e) => { if (e.target.closest('button')) return; setPilih(li.dataset.bab); });
+    const geser = async (i, arah) => {
+      const ids = B.bab.map(b => b.id_bab); const j = i + arah;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      try { B = (await API.call('reorderBab', { id_buku: id, ids }, { loading: 'Mengubah urutan...' })).data; drawSide(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $$('[data-up]', side).forEach(b => b.onclick = () => geser(Number(b.dataset.up), -1));
+    $$('[data-dn]', side).forEach(b => b.onclick = () => geser(Number(b.dataset.dn), 1));
+    $('#ed-add-bab', side).onclick = () => formBab();
+    $('#ed-outline', side).onclick = () => setPilih('outline');
+    $('#ed-info', side).onclick = formInfo;
+  };
+
+  // ---------- Form info buku ----------
+  const formInfo = () => openModal({
+    title: 'Judul & Ukuran Buku',
+    body: `<div class="form-grid">
+      <label class="span2">Judul<input name="judul" value="${esc(B.buku.judul)}"></label>
+      <label class="span2">Subjudul<input name="subjudul" value="${esc(B.buku.subjudul)}"></label>
+      <label>Tahun ajaran<input name="tahun_ajaran" value="${esc(B.buku.tahun_ajaran)}"></label>
+      <label>Ukuran huruf isi (pt)<input name="ukuran_font" type="number" min="10" max="20" value="${esc(B.buku.ukuran_font)}"></label>
+      <label>Lebar halaman (cm)<input name="lebar_cm" type="number" step="0.1" value="${esc(B.buku.lebar_cm)}"></label>
+      <label>Tinggi halaman (cm)<input name="tinggi_cm" type="number" step="0.1" value="${esc(B.buku.tinggi_cm)}"></label>
+      <label>Huruf judul<input name="font_judul" value="${esc(B.buku.font_judul)}"></label>
+      <label>Huruf isi<input name="font_isi" value="${esc(B.buku.font_isi)}"></label>
+    </div>`,
+    buttons: [{ label: 'Batal' }, { label: 'Simpan', cls: 'btn-gold', onClick: async (md) => {
+      const r = await API.call('updateBuku', { id_buku: id, ...formData(md.el) }, { loading: 'Menyimpan...' });
+      B.buku = r.data; toast(r.message); drawSide();
+    } }]
+  });
+
+  // ---------- Form bab (tambah/edit) ----------
+  const formBab = (b = {}) => {
+    const dipilih = new Set((b.id_tp_terkait || '').split(',').filter(Boolean));
+    openModal({
+      title: b.id_bab ? `Edit Bab ${b.no_bab}` : 'Tambah Bab',
+      body: `<div class="form-grid">
+        <label class="span2">Judul bab<input name="judul_bab" value="${esc(b.judul_bab)}"></label>
+        <label class="span2">Tujuan bab<textarea name="tujuan_bab" rows="2">${esc(b.tujuan_bab)}</textarea></label>
+        <div class="span2"><label>TP yang dicakup bab ini</label>
+          <div class="tp-pick">${B.tp.map(t => `<label class="check"><input type="checkbox" value="${esc(t.id_tp)}" ${dipilih.has(t.id_tp) ? 'checked' : ''}> <b>${esc(t.kode_tp)}</b> ${esc(t.deskripsi_tp)}</label>`).join('') || '<p class="muted small">Belum ada TP untuk kelas ini.</p>'}</div>
+        </div>
+      </div>`,
+      buttons: [
+        ...(b.id_bab ? [{ label: '🗑 Hapus Bab', cls: 'btn-danger', onClick: async () => {
+          if (!(await confirmDialog(`Hapus Bab ${b.no_bab} beserta isinya?`))) return false;
+          B = (await API.call('deleteBab', { id_bab: b.id_bab }, { loading: 'Menghapus...' })).data;
+          toast('Bab dihapus.'); setPilih(B.bab[0]?.id_bab || 'outline');
+        } }] : []),
+        { label: 'Batal' },
+        { label: 'Simpan', cls: 'btn-gold', onClick: async (md) => {
+          const d = { judul_bab: $('[name=judul_bab]', md.el).value, tujuan_bab: $('[name=tujuan_bab]', md.el).value, id_tp: $$('.tp-pick input:checked', md.el).map(c => c.value) };
+          if (b.id_bab) d.id_bab = b.id_bab; else d.id_buku = id;
+          const r = await API.call('saveBab', d, { loading: 'Menyimpan bab...' });
+          B = r.data; toast(r.message);
+          if (!b.id_bab) setPilih(B.bab[B.bab.length - 1].id_bab); else { drawSide(); drawMain(); }
+        } }
+      ]
+    });
+  };
+
+  // ---------- Panel kanan ----------
+  const drawMain = () => {
+    if (pilih === 'outline') return drawOutline();
+    if (pilih === 'bagian') return drawBagian();
+    if (!B.bab.find(b => b.id_bab === pilih)) return setPilih(B.bab[0]?.id_bab || 'outline');
+    return drawBab(pilih);
+  };
+
+  // ===== Outline AI =====
+  const drawOutline = () => {
+    let usulan = [];
+    const tm = tpMap();
+    main.innerHTML = `
+      <div class="glass card">
+        <div class="card-head"><h3>✨ Outline Buku dengan AI</h3><span class="chip">${B.tp.length} TP kelas ${esc(B.buku.kelas)}</span></div>
+        ${!B.tp.length ? `<div class="warn-box">Belum ada TP kelas ${esc(B.buku.kelas)} untuk ${esc(B.mapel.nama_mapel)}. <a href="#/cptp">Isi TP dulu →</a></div>` : `
+        <p class="muted small">AI menyusun daftar bab satu tahun dari TP kelas ${esc(B.buku.kelas)}. Hasilnya bisa diubah sebelum disimpan.</p>
+        <div class="row-inline"><label class="inline">Jumlah bab <input type="number" id="ol-n" min="3" max="16" value="${Math.max(3, Math.min(12, Math.ceil(B.tp.length * 0.8)))}"></label>
+          <button class="btn btn-gold" id="ol-go">✨ Buat Outline</button></div>
+        ${B.bab.length ? `<div class="warn-box">Buku ini sudah punya ${B.bab.length} bab. Menyimpan outline baru akan <b>mengganti</b> semua bab lama.</div>` : ''}
+        <div id="ol-prev"></div>`}
+      </div>`;
+    if (!B.tp.length) return;
+
+    const renderPrev = () => {
+      const box = $('#ol-prev', main);
+      if (!usulan.length) { box.innerHTML = ''; return; }
+      const tercakup = new Set(usulan.flatMap(u => u.id_tp));
+      const kurang = B.tp.filter(t => !tercakup.has(t.id_tp));
+      box.innerHTML = `
+        <div class="ol-list">${usulan.map((u, i) => `
+          <div class="ol-row" data-i="${i}">
+            <span class="bab-no">${i + 1}</span>
+            <div class="grow">
+              <input class="ol-judul" value="${esc(u.judul_bab)}">
+              <textarea class="ol-tujuan" rows="2">${esc(u.tujuan_bab)}</textarea>
+              <div class="tp-chips">${B.tp.map(t => `<label class="chip-check ${u.id_tp.includes(t.id_tp) ? 'on' : ''}"><input type="checkbox" value="${esc(t.id_tp)}" ${u.id_tp.includes(t.id_tp) ? 'checked' : ''}>${esc(t.kode_tp)}</label>`).join('')}</div>
+            </div>
+            <button class="icon-btn sm" data-hapus="${i}" title="Hapus">✕</button>
+          </div>`).join('')}</div>
+        ${kurang.length ? `<div class="warn-box">⚠ TP belum tercakup: ${kurang.map(t => esc(t.kode_tp)).join(', ')}. Centang di salah satu bab.</div>` : `<div class="ok-box">✅ Semua TP tercakup.</div>`}
+        <div class="card-actions end">
+          <button class="btn btn-ghost" id="ol-add">＋ Tambah baris</button>
+          ${B.bab.length ? `<label class="check"><input type="checkbox" id="ol-hapus"> hapus isi bab lama</label>` : ''}
+          <button class="btn btn-gold" id="ol-save">💾 Simpan Outline</button>
+        </div>`;
+      const sync = () => {
+        $$('.ol-row', box).forEach(r => {
+          const u = usulan[Number(r.dataset.i)];
+          u.judul_bab = $('.ol-judul', r).value; u.tujuan_bab = $('.ol-tujuan', r).value;
+          u.id_tp = $$('.tp-chips input:checked', r).map(c => c.value);
+        });
+      };
+      $$('.tp-chips input', box).forEach(c => c.onchange = () => { sync(); renderPrev(); });
+      $$('[data-hapus]', box).forEach(b => b.onclick = () => { sync(); usulan.splice(Number(b.dataset.hapus), 1); renderPrev(); });
+      $('#ol-add', box).onclick = () => { sync(); usulan.push({ judul_bab: '', tujuan_bab: '', id_tp: [] }); renderPrev(); };
+      $('#ol-save', box).onclick = async () => {
+        sync();
+        try {
+          const r = await API.call('saveOutline', { id_buku: id, bab: usulan, hapusIsi: $('#ol-hapus', box)?.checked }, { loading: 'Menyimpan outline...' });
+          B = r.data; toast(r.message); setPilih(B.bab[0].id_bab);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    };
+
+    $('#ol-go', main).onclick = async () => {
+      try {
+        const r = await API.call('aiOutline', { id_buku: id, jumlah_bab: $('#ol-n', main).value }, { loading: 'AI sedang menyusun outline...' });
+        usulan = r.data.items; toast(r.message); renderPrev();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    void tm;
+  };
+
+  // ===== Isi Bab =====
+  const autoTinggi = (ta) => { ta.style.height = 'auto'; ta.style.height = Math.max(80, ta.scrollHeight + 4) + 'px'; };
+
+  const drawBab = async (id_bab) => {
+    const bab = B.bab.find(b => b.id_bab === id_bab);
+    const tm = tpMap();
+    main.innerHTML = loadingCard('Membuka bab...');
+    let D;
+    try { D = (await API.call('getBab', { id_bab })).data; } catch (err) { main.innerHTML = `<div class="glass card empty"><p>⚠️ ${esc(err.message)}</p></div>`; return; }
+    if (pilih !== id_bab) return; // pengguna sudah pindah bab
+    const adaIsi = Object.values(D.konten).some(k => String(k.isi).trim());
+
+    main.innerHTML = `
+      <div class="glass card bab-head" style="--c:${esc(B.mapel.warna_tema)}">
+        <div class="card-head">
+          <div><span class="chip">BAB ${esc(bab.no_bab)}</span> <h3 class="inline-h">${esc(bab.judul_bab)}</h3></div>
+          <div class="card-actions" style="margin:0">
+            <select id="bab-status" class="sel-sm">${['Kosong', 'Draf AI', 'Diedit', 'Final'].map(s => `<option ${bab.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+            <button class="btn btn-ghost btn-sm" id="bab-edit">✎ Edit bab</button>
+          </div>
+        </div>
+        <p class="muted">${esc(bab.tujuan_bab || '')}</p>
+        <div class="tp-chips">${(bab.id_tp_terkait || '').split(',').filter(Boolean).map(t => tm[t] ? `<span class="chip" title="${esc(tm[t].deskripsi_tp)}">${esc(tm[t].kode_tp)}</span>` : '').join('') || '<span class="muted small">Belum ada TP dipilih</span>'}</div>
+        <div class="card-actions">
+          <button class="btn btn-gold" id="bab-ai">✨ ${adaIsi ? 'Tulis Ulang Bab dengan AI' : 'Tulis Bab dengan AI'}</button>
+          ${adaIsi ? `<label class="check small"><input type="checkbox" id="bab-timpa"> timpa juga bagian yang sudah saya edit</label>` : ''}
+        </div>
+      </div>
+      ${!adaIsi ? `<div class="glass card empty"><div class="empty-ic">✨</div><p class="muted">Bab ini masih kosong. Klik <b>Tulis Bab dengan AI</b> (±30–60 detik), atau isi manual di bawah.</p></div>` : ''}
+      <div id="rubrik-list">${D.rubrik.map(r => blokRubrik(r, D.konten[r.id_rubrik])).join('')}</div>`;
+
+    // Status & edit bab
+    $('#bab-status', main).onchange = async (e) => {
+      try { B = (await API.call('saveBab', { id_bab, status: e.target.value })).data; toast('Status bab: ' + e.target.value); drawSide(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('#bab-edit', main).onclick = () => formBab(bab);
+    $('#bab-ai', main).onclick = async () => {
+      const timpa = $('#bab-timpa', main)?.checked;
+      if (adaIsi && !(await confirmDialog(timpa ? 'AI akan menulis ulang SEMUA rubrik, termasuk yang sudah Bapak edit. Lanjut?' : 'AI akan menulis ulang rubrik yang belum Bapak edit. Bagian yang sudah diedit tetap aman. Lanjut?', 'Ya, tulis', false))) return;
+      try {
+        const r = await API.call('aiTulisBab', { id_bab, timpaEdit: timpa }, { loading: 'AI sedang menulis bab... (±30–60 detik)' });
+        toast(r.message);
+        B = (await API.call('getBuku', { id_buku: id })).data; drawSide(); drawBab(id_bab);
+      } catch (err) { toast(err.message, 'error'); }
+    };
+
+    // Rubrik
+    $$('.rubrik-block', main).forEach(blk => {
+      const id_rubrik = blk.dataset.rubrik;
+      const ta = $('textarea.isi', blk);
+      autoTinggi(ta);
+      let terakhir = ta.value;
+      const ind = $('.saved', blk);
+      ta.oninput = () => { autoTinggi(ta); ind.textContent = '● belum disimpan'; ind.className = 'saved dirty'; };
+      ta.onblur = async () => {
+        if (ta.value === terakhir) return;
+        ind.textContent = 'menyimpan...';
+        try {
+          const k = D.konten[id_rubrik];
+          const r = await API.call('saveKonten', k ? { id_konten: k.id_konten, isi: ta.value } : { id_bab, id_rubrik, isi: ta.value });
+          D.konten[id_rubrik] = r.data; terakhir = ta.value;
+          ind.textContent = '✓ tersimpan'; ind.className = 'saved ok';
+          if (bab.status === 'Kosong') { bab.status = 'Draf AI'; drawSide(); }
+        } catch (err) { ind.textContent = '⚠ gagal'; ind.className = 'saved dirty'; toast(err.message, 'error'); }
+      };
+      $('[data-ulang]', blk)?.addEventListener('click', () => tulisUlang(D, id_rubrik, blk));
+      $('[data-dalil]', blk)?.addEventListener('click', async () => {
+        const k = D.konten[id_rubrik];
+        try {
+          const r = await API.call('cekDalil', { id_konten: k.id_konten, ok: true });
+          D.konten[id_rubrik] = r.data; toast(r.message);
+          $('.dalil-box', blk).outerHTML = `<div class="ok-box small">✅ Ayat/hadits sudah dicek</div>`;
+          const bb = B.bab.find(x => x.id_bab === id_bab); if (bb && bb.dalil_belum) { bb.dalil_belum--; drawSide(); }
+        } catch (err) { toast(err.message, 'error'); }
+      });
+      if (/uji/i.test(blk.dataset.nama)) editorSoal(blk, D, id_bab);
+    });
+  };
+
+  const blokRubrik = (r, k) => `
+    <div class="glass card rubrik-block" data-rubrik="${esc(r.id_rubrik)}" data-nama="${esc(r.nama_rubrik)}">
+      <div class="card-head">
+        <div class="rb-title"><span class="rb-ic">${esc(r.ikon)}</span><div><b>${esc(r.nama_rubrik)}</b><small class="muted">${esc(r.deskripsi)}</small></div></div>
+        <div class="card-actions" style="margin:0">
+          <span class="saved">${k ? (k.diedit === 'Y' ? '✎ diedit' : (k.sumber_ai === 'Y' ? '🤖 dari AI' : '')) : ''}</span>
+          ${k && String(k.isi).trim() ? `<button class="btn btn-ghost btn-sm" data-ulang>↻ Tulis ulang</button>` : ''}
+        </div>
+      </div>
+      ${k && k.perlu_cek_dalil === 'Y' ? `<div class="warn-box dalil-box">⚠ Bagian ini berisi ayat/hadits dari AI. Periksa teks Arab, terjemahan, dan rujukannya. <button class="btn btn-gold btn-sm" data-dalil>✓ Sudah saya cek</button></div>` : ''}
+      <textarea class="isi" placeholder="Belum ada isi. Ketik di sini atau gunakan AI.">${esc(k ? k.isi : '')}</textarea>
+      <p class="muted tiny">Format: baris kosong = paragraf baru · "- " = poin · "1. " = langkah · **tebal** · [Gambar: ...] = saran gambar</p>
+    </div>`;
+
+  const tulisUlang = (D, id_rubrik, blk) => {
+    const k = D.konten[id_rubrik];
+    openModal({
+      title: '↻ Tulis ulang dengan AI',
+      body: `<label>Apa yang ingin diperbaiki?<textarea id="tu-ins" rows="3" placeholder="mis. lebih singkat, tambah contoh sedekah, bahasa lebih sederhana"></textarea></label>
+        <div class="tp-chips" style="margin-top:10px">${['Lebih singkat', 'Lebih sederhana untuk anak', 'Tambah contoh sehari-hari', 'Lebih ceria dan mengajak', 'Ganti ayat/hadits yang lebih tepat'].map(s => `<button class="chip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>`,
+      onOpen: (md) => $$('[data-sug]', md.el).forEach(b => b.onclick = () => { $('#tu-ins', md.el).value = b.dataset.sug; }),
+      buttons: [{ label: 'Batal' }, { label: '✨ Tulis Ulang', cls: 'btn-gold', onClick: async (md) => {
+        const r = await API.call('aiTulisUlang', { id_konten: k.id_konten, instruksi: $('#tu-ins', md.el).value }, { loading: 'AI sedang menulis ulang...' });
+        D.konten[id_rubrik] = r.data;
+        const ta = $('textarea.isi', blk); ta.value = r.data.isi; autoTinggi(ta); ta.dispatchEvent(new Event('focus'));
+        $('.saved', blk).textContent = '🤖 dari AI';
+        if (r.data.perlu_cek_dalil === 'Y' && !$('.dalil-box', blk)) toast('Teks baru berisi ayat/hadits — jangan lupa dicek.', 'info');
+        toast(r.message);
+      } }]
+    });
+  };
+
+  // ===== Editor soal (di rubrik Uji Kemampuan) =====
+  const editorSoal = (blk, D, id_bab) => {
+    let soal = D.soal.map(s => ({ ...s, opsi: s.opsi || [] }));
+    const box = document.createElement('div');
+    box.className = 'soal-box';
+    blk.appendChild(box);
+    const draw = () => {
+      box.innerHTML = `
+        <div class="card-head"><b>📝 Soal (${soal.length})</b><div class="card-actions" style="margin:0">
+          <button class="btn btn-ghost btn-sm" data-add>＋ Soal</button><button class="btn btn-gold btn-sm" data-save>💾 Simpan Soal</button></div></div>
+        ${soal.map((s, i) => `
+          <div class="soal-item" data-i="${i}">
+            <div class="soal-top"><b>${i + 1}.</b>
+              <select class="s-tipe sel-sm">${['PG', 'isian', 'uraian'].map(t => `<option ${s.tipe === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+              <button class="icon-btn sm" data-del="${i}">✕</button></div>
+            <textarea class="s-tanya" rows="2" placeholder="Pertanyaan">${esc(s.pertanyaan)}</textarea>
+            <textarea class="s-opsi ${s.tipe === 'PG' ? '' : 'hidden'}" rows="3" placeholder="Pilihan jawaban, satu per baris">${esc((s.opsi || []).join('\n'))}</textarea>
+            <div class="form-grid"><label>Kunci<input class="s-kunci" value="${esc(s.kunci)}"></label><label>Pembahasan (Buku Guru)<input class="s-bahas" value="${esc(s.pembahasan)}"></label></div>
+          </div>`).join('') || '<p class="muted small">Belum ada soal.</p>'}`;
+      const sync = () => $$('.soal-item', box).forEach(it => {
+        const s = soal[Number(it.dataset.i)];
+        s.tipe = $('.s-tipe', it).value; s.pertanyaan = $('.s-tanya', it).value;
+        s.opsi = $('.s-opsi', it).value.split('\n').map(x => x.trim()).filter(Boolean);
+        s.kunci = $('.s-kunci', it).value; s.pembahasan = $('.s-bahas', it).value;
+      });
+      $$('.s-tipe', box).forEach(sel => sel.onchange = () => { sync(); draw(); });
+      $$('[data-del]', box).forEach(b => b.onclick = () => { sync(); soal.splice(Number(b.dataset.del), 1); draw(); });
+      $('[data-add]', box).onclick = () => { sync(); soal.push({ tipe: 'PG', pertanyaan: '', opsi: [], kunci: '', pembahasan: '' }); draw(); };
+      $('[data-save]', box).onclick = async () => {
+        sync();
+        try { const r = await API.call('saveSoalBatch', { id_bab, soal }, { loading: 'Menyimpan soal...' }); D.soal = r.data.soal; soal = D.soal.map(s => ({ ...s })); toast(r.message); draw(); }
+        catch (err) { toast(err.message, 'error'); }
+      };
+    };
+    draw();
+  };
+
+  // ===== Bagian awal & akhir =====
+  const drawBagian = async () => {
+    main.innerHTML = loadingCard('Memuat bagian buku...');
+    let G;
+    try { G = (await API.call('getBagianBuku', { id_buku: id })).data; } catch (err) { main.innerHTML = `<div class="glass card empty"><p>⚠️ ${esc(err.message)}</p></div>`; return; }
+    if (pilih !== 'bagian') return;
+    main.innerHTML = `
+      <div class="glass card"><div class="card-head"><h3>📄 Bagian Awal & Akhir Buku</h3></div>
+        <p class="muted small">Bagian <b>otomatis</b> (sampul, petunjuk, daftar isi, daftar CP & TP) dibuat sendiri saat cetak. Bagian lain diisi di bawah — dengan AI atau manual. Bagian yang kosong tidak ikut dicetak.</p></div>
+      ${G.bagian.map(g => g.sumber === 'otomatis'
+        ? `<div class="glass card auto-part"><b>${esc(g.nama_bagian)}</b> <span class="chip chip-sm">${esc(g.posisi)}</span> <span class="muted small">— otomatis saat cetak</span></div>`
+        : `<div class="glass card rubrik-block" data-bg="${esc(g.id_bagian)}">
+            <div class="card-head"><div><b>${esc(g.nama_bagian)}</b> <span class="chip chip-sm">${esc(g.posisi)}</span></div>
+              <div class="card-actions" style="margin:0"><span class="saved"></span>
+                ${g.sumber === 'AI' ? `<button class="btn btn-gold btn-sm" data-ai-bg>✨ Tulis dengan AI</button>` : ''}</div></div>
+            ${G.konten[g.id_bagian]?.perlu_cek_dalil === 'Y' ? `<div class="warn-box dalil-box">⚠ Berisi ayat/hadits dari AI — periksa dulu. <button class="btn btn-gold btn-sm" data-dalil>✓ Sudah saya cek</button></div>` : ''}
+            <textarea class="isi" placeholder="${g.sumber === 'manual' ? 'Isi manual, mis. daftar pustaka / profil penulis' : 'Kosong — klik Tulis dengan AI'}">${esc(G.konten[g.id_bagian]?.isi || '')}</textarea>
+          </div>`).join('')}`;
+
+    $$('[data-bg]', main).forEach(blk => {
+      const idb = blk.dataset.bg;
+      const ta = $('textarea.isi', blk), ind = $('.saved', blk);
+      autoTinggi(ta);
+      let terakhir = ta.value;
+      ta.oninput = () => { autoTinggi(ta); ind.textContent = '● belum disimpan'; ind.className = 'saved dirty'; };
+      ta.onblur = async () => {
+        if (ta.value === terakhir) return;
+        try {
+          const k = G.konten[idb];
+          const r = await API.call('saveKonten', k ? { id_konten: k.id_konten, isi: ta.value } : { id_bab: id, id_rubrik: idb, tipe: 'bagian', isi: ta.value });
+          G.konten[idb] = r.data; terakhir = ta.value; ind.textContent = '✓ tersimpan'; ind.className = 'saved ok';
+        } catch (err) { toast(err.message, 'error'); }
+      };
+      $('[data-ai-bg]', blk)?.addEventListener('click', async () => {
+        if (ta.value.trim() && !(await confirmDialog('Ganti isi bagian ini dengan tulisan AI?', 'Ya, ganti', false))) return;
+        try {
+          const r = await API.call('aiBagian', { id_buku: id, id_bagian: idb }, { loading: 'AI sedang menulis...' });
+          toast(r.message); drawBagian();
+        } catch (err) { toast(err.message, 'error'); }
+      });
+      $('[data-dalil]', blk)?.addEventListener('click', async () => {
+        try { const r = await API.call('cekDalil', { id_konten: G.konten[idb].id_konten, ok: true }); G.konten[idb] = r.data; $('.dalil-box', blk).remove(); toast(r.message); }
+        catch (err) { toast(err.message, 'error'); }
+      });
+    });
+  };
+
+  drawSide();
+  drawMain();
+};
+
+// ============================================
+// CETAK & EKSPOR
+// ============================================
+Pages.cetak = async (el) => {
+  const id = hashParam('id');
+  el.innerHTML = loadingCard();
+  const list = (await API.call('listBuku')).data;
+  if (!list.length) { el.innerHTML = `<div class="glass card empty"><div class="empty-ic">🖨️</div><h3>Belum ada buku</h3><a class="btn btn-gold" href="#/buku">＋ Buat buku</a></div>`; return; }
+  const idAktif = id && list.find(b => b.id_buku === id) ? id : list[0].id_buku;
+  if (!id) history.replaceState(null, '', `#/cetak?id=${idAktif}`);
+
+  el.innerHTML = `
+    <div class="glass card toolbar-card">
+      <label class="inline">Buku <select id="ct-buku">${list.map(b => `<option value="${esc(b.id_buku)}" ${b.id_buku === idAktif ? 'selected' : ''}>${esc(b.judul)} — Kelas ${esc(b.kelas)}</option>`).join('')}</select></label>
+    </div>
+    <div id="ct-body">${loadingCard('Memeriksa kesiapan buku...')}</div>`;
+  $('#ct-buku', el).onchange = e => go('cetak', { id: e.target.value });
+
+  let C;
+  try { C = (await API.call('cekCetak', { id_buku: idAktif })).data; }
+  catch (err) { $('#ct-body', el).innerHTML = `<div class="glass card empty"><p>⚠️ ${esc(err.message)}</p></div>`; return; }
+  const b = C.buku;
+  const final = b.status === 'Final' || b.status === 'Dicetak';
+  const item = (ok, teks, href) => `<li class="${ok ? 'done' : ''}"><a href="${href || '#/editor?id=' + esc(b.id_buku)}"><span>${ok ? '✅' : '⚠️'}</span>${teks}</a></li>`;
+
+  $('#ct-body', el).innerHTML = `
+    <div class="grid two">
+      <div class="glass card">
+        <div class="card-head"><h3>Kesiapan Buku</h3><span class="cell ${STATUS_BUKU_CLS[b.status] || ''}">${esc(b.status)}</span></div>
+        <ul class="checklist">
+          ${item(C.jumlahBab > 0, `${C.jumlahBab} bab dalam outline`)}
+          ${item(!C.belumTercakup.length, C.belumTercakup.length ? `TP belum tercakup: ${esc(C.belumTercakup.join(', '))}` : 'Semua TP tercakup')}
+          ${item(!C.babKosong.length, C.babKosong.length ? `${C.babKosong.length} bab masih kosong` : 'Semua bab sudah berisi')}
+          ${item(!C.babBelumDiedit.length, C.babBelumDiedit.length ? `${C.babBelumDiedit.length} bab belum berstatus Diedit/Final` : 'Semua bab sudah diperiksa')}
+          ${item(!C.dalilBelum, C.dalilBelum ? `${C.dalilBelum} ayat/hadits belum dicek` : 'Semua ayat/hadits sudah dicek')}
+          ${item(!C.bagianKosong.length, C.bagianKosong.length ? `Bagian kosong (tidak ikut dicetak): ${esc(C.bagianKosong.join(', '))}` : 'Bagian awal & akhir lengkap', '#/editor?id=' + esc(b.id_buku) + '&bab=bagian')}
+        </ul>
+        <div class="card-actions">
+          ${final ? `<span class="ok-box small">✅ Buku sudah FINAL</span>` : `<button class="btn btn-ghost" id="ct-final">🏁 Tandai Final</button>`}
+        </div>
+        <p class="muted small">Buku boleh dicetak kapan saja. Sebelum Final, file diberi tanda <b>(DRAF)</b>.</p>
+      </div>
+
+      <div class="glass card">
+        <div class="card-head"><h3>🖨️ Cetak Buku</h3></div>
+        <div class="form-grid">
+          <label class="check span2"><input type="radio" name="versi" value="siswa" checked> <b>Buku Siswa</b> — tanpa kunci jawaban</label>
+          <label class="check span2"><input type="radio" name="versi" value="guru"> <b>Buku Guru</b> — dengan kunci & pembahasan</label>
+          <label class="check span2"><input type="checkbox" id="ct-email" checked> Kirim ke email ${esc(State.boot.pengaturan.EMAIL_TUJUAN || '')} <small class="muted">(sisa kuota hari ini: ${esc(C.sisaEmail)})</small></label>
+        </div>
+        <p class="muted small">Ukuran ${esc(b.lebar_cm)} × ${esc(b.tinggi_cm)} cm · huruf ${esc(b.font_isi)} ${esc(b.ukuran_font)} pt. Proses ±1–3 menit.</p>
+        <div class="card-actions end"><button class="btn btn-gold" id="ct-go">🖨️ Cetak Sekarang</button></div>
+        <div id="ct-hasil"></div>
+      </div>
+    </div>`;
+
+  $('#ct-final', el)?.addEventListener('click', async () => {
+    try { const r = await API.call('setFinalBuku', { id_buku: b.id_buku }, { loading: 'Memeriksa...' }); toast(r.message); Pages.cetak(el); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#ct-go', el).onclick = async () => {
+    const versi = $('[name=versi]:checked', el).value;
+    try {
+      const r = await API.call('cetakBuku', { id_buku: b.id_buku, versi, email: $('#ct-email', el).checked }, { loading: 'Menyusun buku... (±1–3 menit, jangan tutup halaman)' });
+      const h = r.data;
+      $('#ct-hasil', el).innerHTML = `
+        <div class="ok-box"><b>✅ ${esc(h.namaFile)}</b><br>${esc(r.message)}</div>
+        <div class="link-row">
+          <a class="btn btn-gold btn-sm" href="${esc(h.pdfUrl)}" target="_blank" rel="noopener">📄 Buka PDF</a>
+          <a class="btn btn-ghost btn-sm" href="${esc(h.docxUrl)}" target="_blank" rel="noopener">📝 Word</a>
+          <a class="btn btn-ghost btn-sm" href="${esc(h.gdocUrl)}" target="_blank" rel="noopener">✏️ Google Docs</a>
+          <a class="btn btn-ghost btn-sm" href="${esc(h.folderUrl)}" target="_blank" rel="noopener">📁 Folder</a>
+        </div>`;
+      toast(r.message);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+};
