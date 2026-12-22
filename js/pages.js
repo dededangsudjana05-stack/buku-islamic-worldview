@@ -230,6 +230,7 @@ Pages.cptp = async (el) => {
               </ol>
               <div class="tp-actions">
                 <button class="btn btn-ghost btn-sm" data-add-tp="${esc(c.id_cp)}" data-kelas="${k}">＋ TP</button>
+                <button class="btn btn-ghost btn-sm" data-paste-tp="${esc(c.id_cp)}" data-kelas="${k}">📋 Tempel Daftar TP</button>
                 <button class="btn btn-gold btn-sm" data-ai-tp="${esc(c.id_cp)}" data-kelas="${k}">✨ Usulkan TP (AI)</button>
               </div>
             </div>`;
@@ -249,6 +250,36 @@ Pages.cptp = async (el) => {
       try { terima(await API.call('deleteTP', { id_tp: b.dataset.delTp }, { loading: 'Menghapus...' })); } catch (err) { toast(err.message, 'error'); }
     });
     $$('[data-ai-tp]', box).forEach(b => b.onclick = () => aiTP(b.dataset.aiTp, b.dataset.kelas));
+    $$('[data-paste-tp]', box).forEach(b => b.onclick = () => tempelTP(b.dataset.pasteTp, b.dataset.kelas));
+  };
+
+  // ----- Tempel banyak TP sekaligus (satu baris = satu TP) -----
+  const parseTP = (teks) => teks.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(baris => {
+    const m = baris.match(/^([A-Za-z]{2,6}\.\d+\.\d+)\s*[|\t:–—-]?\s*(.+)$/);
+    return m ? { kode_tp: m[1].toUpperCase(), deskripsi_tp: m[2].trim() } : { kode_tp: '', deskripsi_tp: baris.replace(/^\d+[.)]\s*/, '') };
+  });
+  const tempelTP = (id_cp, kelas) => {
+    const cp = data.cp.find(c => c.id_cp === id_cp);
+    openModal({
+      title: `📋 Tempel Daftar TP Kelas ${kelas} — ${cp?.elemen || ''}`, wide: true,
+      body: `
+        <p class="muted small">Satu baris = satu TP. Format: <b>KODE | deskripsi</b>, misalnya<br><code>MTK.1.1 | Membilang benda dan menuliskan lambang bilangan 0–20</code><br>Kode boleh dikosongkan.</p>
+        <textarea id="tp-paste" rows="8" placeholder="MTK.1.1 | ...&#10;MTK.1.2 | ..."></textarea>
+        <div id="tp-paste-prev" class="muted small" style="margin-top:10px"></div>`,
+      onOpen: (md) => {
+        const ta = $('#tp-paste', md.el), pv = $('#tp-paste-prev', md.el);
+        ta.oninput = () => {
+          const it = parseTP(ta.value);
+          pv.innerHTML = it.length ? `<b>${it.length} TP terbaca:</b><ol class="tp-list" style="margin-top:6px">${it.map(x => `<li><span class="tp-kode">${esc(x.kode_tp || '•')}</span><span class="tp-desk">${esc(x.deskripsi_tp)}</span><span></span></li>`).join('')}</ol>` : '';
+        };
+        setTimeout(() => ta.focus(), 50);
+      },
+      buttons: [{ label: 'Batal' }, { label: 'Simpan Semua', cls: 'btn-gold', onClick: async (md) => {
+        const items = parseTP($('#tp-paste', md.el).value);
+        if (!items.length) throw new Error('Belum ada TP yang ditempel.');
+        terima(await API.call('saveTPBatch', { id_cp, kelas, items }, { loading: `Menyimpan ${items.length} TP...` }));
+      } }]
+    });
   };
 
   // ----- Form CP manual -----
