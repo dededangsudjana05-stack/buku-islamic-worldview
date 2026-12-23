@@ -123,7 +123,11 @@ Pages.editor = async (el) => {
         <li class="${pilih === 'bagian' ? 'active' : ''}" data-bab="bagian"><span class="bab-no">📄</span><span class="grow">Bagian awal & akhir</span></li>
       </ul>
       ${B.belumTercakup.length ? `<div class="warn-box">⚠ ${B.belumTercakup.length} TP belum masuk bab mana pun: ${B.belumTercakup.map(t => esc(t.kode_tp)).join(', ')}</div>` : (B.bab.length ? `<div class="ok-box">✅ Semua TP sudah tercakup.</div>` : '')}
-      <a class="btn btn-gold btn-block" href="#/cetak?id=${esc(id)}">🖨️ Ke halaman Cetak</a>`;
+      <div class="side-actions">
+        <a class="btn btn-gold btn-sm" href="#/pratinjau?id=${esc(id)}">📖 Pratinjau</a>
+        <a class="btn btn-ghost btn-sm" href="#/aset?id=${esc(id)}">🖼️ Gambar</a>
+        <a class="btn btn-ghost btn-sm" href="#/cetak?id=${esc(id)}">🖨️ Cetak</a>
+      </div>`;
 
     $$('[data-bab]', side).forEach(li => li.onclick = (e) => { if (e.target.closest('button')) return; setPilih(li.dataset.bab); });
     const geser = async (i, arah) => {
@@ -339,6 +343,32 @@ Pages.editor = async (el) => {
         } catch (err) { toast(err.message, 'error'); }
       });
       if (/uji/i.test(blk.dataset.nama)) editorSoal(blk, D, id_bab);
+      stripGambar(blk, D, id_rubrik, bab);
+      ta.addEventListener('blur', () => setTimeout(() => stripGambar(blk, D, id_rubrik, bab), 900));
+    });
+  };
+
+  // ----- Kartu kecil gambar: salin prompt & unggah langsung dari editor -----
+  const stripGambar = (blk, D, id_rubrik, bab) => {
+    const box = $('.img-strip', blk);
+    const k = D.konten[id_rubrik];
+    const items = parseGambarFE(k ? k.isi : '');
+    if (!items.length) { box.innerHTML = ''; return; }
+    const ctx = { mapel: B.mapel.nama_mapel, kelas: B.buku.kelas, judul: B.buku.judul, gaya: State.boot.pengaturan.GAYA_GAMBAR || '' };
+    box.innerHTML = items.map((g, i) => `
+      <span class="img-chip ${g.fileId ? 'ok' : ''}">${g.fileId ? '✅' : '🖼️'} <span title="${esc(g.deskripsi)}">${esc(g.deskripsi)}</span>
+        <button data-cp="${i}">📋 Prompt</button><button data-ug="${i}">⬆ ${g.fileId ? 'Ganti' : 'Unggah'}</button></span>`).join('');
+    $$('[data-cp]', box).forEach(b => b.onclick = () => salin(buatPrompt({ ...items[Number(b.dataset.cp)], judul_bab: bab.judul_bab }, ctx)));
+    $$('[data-ug]', box).forEach(b => b.onclick = async () => {
+      const ta = $('textarea.isi', blk);
+      if (ta.value !== D.konten[id_rubrik].isi) { toast('Simpan teks dulu (klik di luar kotak), lalu unggah gambar.', 'info'); return; }
+      const f = await pilihFile(); if (!f) return;
+      try {
+        const g = await perkecilGambar(f);
+        const r = await API.call('uploadGambar', { id_konten: D.konten[id_rubrik].id_konten, index: Number(b.dataset.ug), ...g }, { loading: 'Mengunggah gambar...' });
+        D.konten[id_rubrik] = r.data.konten; ta.value = r.data.konten.isi; autoTinggi(ta);
+        toast(r.message); stripGambar(blk, D, id_rubrik, bab);
+      } catch (err) { toast(err.message, 'error'); }
     });
   };
 
@@ -353,7 +383,8 @@ Pages.editor = async (el) => {
       </div>
       ${k && k.perlu_cek_dalil === 'Y' ? `<div class="warn-box dalil-box">⚠ Bagian ini berisi ayat/hadits dari AI. Periksa teks Arab, terjemahan, dan rujukannya. <button class="btn btn-gold btn-sm" data-dalil>✓ Sudah saya cek</button></div>` : ''}
       <textarea class="isi" placeholder="Belum ada isi. Ketik di sini atau gunakan AI.">${esc(k ? k.isi : '')}</textarea>
-      <p class="muted tiny">Format: baris kosong = paragraf baru · "- " = poin · "1. " = langkah · **tebal** · [Gambar: ...] = saran gambar</p>
+      <div class="img-strip"></div>
+      <p class="muted tiny">Format: baris kosong = paragraf baru · "- " = poin · "1. " = langkah · **tebal** · [Gambar: ...] = gambar (jangan hapus bagian "| id=..." bila gambar sudah diunggah)</p>
     </div>`;
 
   const tulisUlang = (D, id_rubrik, blk) => {
@@ -513,7 +544,10 @@ Pages.cetak = async (el) => {
           <label class="check span2"><input type="checkbox" id="ct-email" checked> Kirim ke email ${esc(State.boot.pengaturan.EMAIL_TUJUAN || '')} <small class="muted">(sisa kuota hari ini: ${esc(C.sisaEmail)})</small></label>
         </div>
         <p class="muted small">Ukuran ${esc(b.lebar_cm)} × ${esc(b.tinggi_cm)} cm · huruf ${esc(b.font_isi)} ${esc(b.ukuran_font)} pt. Proses ±1–3 menit.</p>
-        <div class="card-actions end"><button class="btn btn-gold" id="ct-go">🖨️ Cetak Sekarang</button></div>
+        <div class="card-actions end">
+          <a class="btn btn-ghost" href="#/pratinjau?id=${esc(b.id_buku)}">📖 Pratinjau & PDF cantik</a>
+          <button class="btn btn-gold" id="ct-go">🖨️ Cetak PDF + Word</button></div>
+        <p class="muted small">💡 <b>PDF paling rapi</b> (berwarna, bergambar, sama persis dengan pratinjau): buka <b>Pratinjau</b> → <b>Simpan sebagai PDF</b>. Tombol di atas membuat <b>Word & Google Docs</b> yang bisa diedit.</p>
         <div id="ct-hasil"></div>
       </div>
     </div>`;

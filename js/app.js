@@ -11,10 +11,11 @@ const MENU = [
   { group: 'Penyusunan Buku' },
   { id: 'buku',       label: 'Daftar Buku',        icon: '📚', tahap: 2, sub: 'Semua buku dan pembuatan buku baru' },
   { id: 'editor',     label: 'Editor Buku',        icon: '✍️', tahap: 3, sub: 'Outline, isi bab, soal, dan bagian buku' },
+  { id: 'pratinjau',  label: 'Pratinjau Buku',     icon: '📖', tahap: 4, sub: 'Lihat bentuk buku, balik halaman, simpan PDF' },
+  { id: 'aset',       label: 'Gambar & Prompt',    icon: '🖼️', tahap: 4, sub: 'Prompt gambar otomatis untuk ChatGPT/Gemini, lalu unggah hasilnya' },
   { id: 'cetak',      label: 'Cetak & Ekspor',     icon: '🖨️', tahap: 4, sub: 'PDF, Word, dan kirim email' },
   { id: 'referensi',  label: 'Referensi Pola',     icon: '📎', tahap: 5, sub: 'Contoh outline/buku untuk ditiru AI' },
   { id: 'brainstorm', label: 'Brainstorming',      icon: '✨', tahap: 5, sub: 'Ide materi sesuai usia dan TP' },
-  { id: 'aset',       label: 'Aset Gambar',        icon: '🖼️', tahap: 5, sub: 'Ilustrasi, foto, dan logo' },
   { id: 'sampul',     label: 'Sampul Kustom',      icon: '🎨', tahap: 5, sub: 'Desain sampul bergambar' },
   { group: 'Sistem' },
   { id: 'pengaturan', label: 'Pengaturan',         icon: '⚙️', tahap: 1, sub: 'Sekolah, ukuran buku, AI Gemini, dan PIN' }

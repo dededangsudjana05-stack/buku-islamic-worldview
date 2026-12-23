@@ -1,0 +1,592 @@
+// ============================================
+// PRATINJAU BUKU (flipbook) + GAMBAR & PROMPT
+// ============================================
+
+// ---------- Helper teks → HTML halaman buku ----------
+const RE_GAMBAR_FE = /\[Gambar:\s*([^\]|]*?)\s*(?:\|\s*id=([\w-]+)\s*)?\]/gi;
+function parseGambarFE(teks) {
+  const out = [];
+  String(teks || '').replace(RE_GAMBAR_FE, (m, d, id) => { out.push({ deskripsi: String(d || '').trim(), fileId: id || '' }); return m; });
+  return out;
+}
+const urlDrive = (id) => id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1200` : '';
+const tebal = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+
+const WARNA_CERIA = ['#f06292', '#42a5f5', '#66bb6a', '#ab47bc', '#ffa726', '#26c6da'];
+const WARNA_JUDUL = ['#ec407a', '#ffb300', '#43a047', '#1e88e5', '#8e24aa', '#fb8c00', '#00acc1'];
+
+/** Nomor berbentuk bunga warna-warni */
+function bunga(n, c) {
+  const kelopak = [0, 45, 90, 135, 180, 225, 270, 315].map(a => {
+    const r = a * Math.PI / 180;
+    return `<circle cx="${(20 + 11 * Math.cos(r)).toFixed(1)}" cy="${(20 + 11 * Math.sin(r)).toFixed(1)}" r="8"/>`;
+  }).join('');
+  return `<span class="flw" style="--c:${c}"><svg viewBox="0 0 40 40" aria-hidden="true">${kelopak}<circle cx="20" cy="20" r="12.5"/></svg><b>${esc(n)}</b></span>`;
+}
+/** Judul berhuruf pelangi (per kata tidak terpotong) */
+function pelangi(t) {
+  let i = 0;
+  return String(t).split(/\s+/).map(w => `<span class="w">${[...w].map(ch => `<span style="color:${WARNA_JUDUL[i++ % WARNA_JUDUL.length]}">${esc(ch)}</span>`).join('')}</span>`).join(' ');
+}
+const maskotImg = (url, sisi) => url ? `<img class="msk msk-${sisi}" src="${esc(url)}" alt="">` : '';
+
+/** Ubah teks rubrik menjadi blok HTML. Blok pertama/terakhir diberi tepi kotak */
+function teksKeBlok(teks, tone = '') {
+  const item = [];
+  String(teks || '').replace(/\r/g, '').split('\n').forEach(raw => {
+    const l = raw.replace(/\s+$/, '');
+    if (!l.trim()) return;
+    const mB = l.match(/^(\s*)[-•]\s+(.*)$/), mN = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
+    const arab = (l.match(/[\u0600-\u06FF]/g) || []).length > l.length * 0.4;
+    const g = /^\s*\[gambar:/i.test(l) ? parseGambarFE(l)[0] : null;
+    if (g) item.push(c => g.fileId
+      ? `<div class="bk-img${c}"><img src="${urlDrive(g.fileId)}" alt="${esc(g.deskripsi)}"></div>`
+      : `<div class="bk-img ph${c}"><span>🖼️</span><small>${esc(g.deskripsi)}</small></div>`);
+    else if (mB) item.push(c => `<div class="bk-li${mB[1].length >= 2 ? ' sub' : ''}${c}"><span class="bk-dot b"></span><span>${tebal(mB[2])}</span></div>`);
+    else if (mN) item.push(c => `<div class="bk-li num${c}"><span class="bk-dot">${mN[2]}.</span><span>${tebal(mN[3])}</span></div>`);
+    else if (arab) item.push(c => `<p class="bk-arab${c}" dir="rtl">${esc(l.trim())}</p>`);
+    else item.push(c => `<p class="bk-p${c}">${tebal(l.trim())}</p>`);
+  });
+  return item.map((f, i) => {
+    if (!tone) return f('');
+    let c = ` in-box tone-${tone}`;
+    if (i === 0) c += ' bx-top';
+    if (i === item.length - 1) c += ' bx-bot';
+    return f(c);
+  });
+}
+
+/** Warna kotak tiap rubrik berdasar namanya */
+function toneRubrik(nama) {
+  const n = String(nama).toLowerCase();
+  if (n.includes('ayat') || n.includes('hadits')) return 'qurani';
+  if (n.includes('tauhid')) return 'gold';
+  if (n.includes('adab')) return 'pink';
+  if (n.includes('hikmah')) return 'lav';
+  if (n.includes('mengingat') || n.includes('refleksi')) return 'sky';
+  if (n.includes('mencoba')) return 'mint';
+  if (n.includes('kolaborasi') || n.includes('pengayaan')) return 'peach';
+  if (n.includes('orang tua')) return 'grey';
+  if (n.includes('pembuka')) return 'sky';
+  return '';
+}
+
+// ---------- Mesin penyusun halaman otomatis ----------
+function susunHalaman(D, opsi = {}) {
+  const warna = D.mapel.warna_tema || '#2A9D8F';
+  const M = D.maskot || {};
+  const ukur = document.createElement('div');
+  ukur.className = 'bk-measure';
+  ukur.style.cssText = `--pw:${D.lebar}cm;--ph:${D.tinggi}cm;--fs:${D.fs}pt;--warna:${warna}`;
+  document.body.appendChild(ukur);
+
+  const pages = [];
+  const anchor = {};
+  let cur = null;
+
+  const mulai = (cls = '') => {
+    const pg = document.createElement('div');
+    pg.className = 'pg ' + cls;
+    pg.innerHTML = `<div class="pg-body"></div><div class="pg-foot"><span>.</span>${bunga('00', warna)}</div>`;
+    ukur.appendChild(pg);
+    cur = { pg, body: pg.querySelector('.pg-body'), cls };
+  };
+  const lebih = () => cur.body.scrollHeight > cur.body.clientHeight + 1;
+  const tutup = () => {
+    if (cur && cur.body.children.length) pages.push({ html: cur.body.innerHTML, nomor: true, cls: cur.cls });
+    if (cur) cur.pg.remove();
+    cur = null;
+  };
+  const tambah = (html) => {
+    if (!cur) mulai();
+    const t = document.createElement('div'); t.innerHTML = html;
+    const el = t.firstElementChild;
+    cur.body.appendChild(el);
+    if (!lebih()) return;
+    cur.body.removeChild(el);
+    const bawa = [];
+    while (cur.body.lastElementChild && cur.body.lastElementChild.classList.contains('kwn')) bawa.unshift(cur.body.removeChild(cur.body.lastElementChild));
+    if (!cur.body.children.length) { bawa.forEach(b => cur.body.appendChild(b)); cur.body.appendChild(el); tutup(); return; }
+    // tepi bawah kotak pada halaman lama, tepi atas pada halaman baru → kotak tetap terlihat rapi
+    const akhirLama = cur.body.lastElementChild;
+    if (akhirLama && akhirLama.classList.contains('in-box')) akhirLama.classList.add('bx-bot');
+    tutup(); mulai();
+    bawa.forEach(b => cur.body.appendChild(b));
+    if (el.classList.contains('in-box') && !bawa.length) el.classList.add('bx-top', 'bx-cont');
+    cur.body.appendChild(el);
+    if (lebih()) tutup();
+  };
+  const halamanBaru = (id, cls = '') => { tutup(); mulai(cls); if (id) anchor[id] = pages.length; };
+  const halamanUtuh = (html, cls) => { tutup(); pages.push({ html, nomor: false, cls, utuh: true }); };
+  const papan = (judul, sub = '', besar = false) => `
+    <div class="papan-wrap kwn ${M.putra || M.putri ? 'ada-msk' : ''}">
+      ${maskotImg(M.putra, 'kiri')}
+      <div class="papan ${besar ? 'besar' : ''}">${sub ? `<span class="papan-sub">${esc(sub)}</span>` : ''}<h1>${esc(judul)}</h1></div>
+      ${maskotImg(M.putri, 'kanan')}
+    </div>`;
+
+  // ===== SAMPUL DEPAN =====
+  const fase = { 1: 'A', 2: 'A', 3: 'B', 4: 'B', 5: 'C', 6: 'C' }[Number(D.buku.kelas)] || '';
+  const adaGambar = !!D.buku.url_sampul;
+  halamanUtuh(`
+    <div class="cover2 ${adaGambar ? 'bergambar' : ''}" style="--warna:${warna}">
+      ${adaGambar ? `<img class="cv-bg" src="${esc(D.buku.url_sampul)}" alt="">` : `<div class="cv-sun"></div><div class="cv-clouds"></div><div class="cv-grass"></div>`}
+      <div class="cv-school">${esc(D.sekolah)}</div>
+      <div class="cv-board">
+        <span class="cv-mapel">${esc(D.mapel.nama_mapel)}</span>
+        <h1 class="cv-title">${pelangi(D.buku.judul)}</h1>
+        ${D.buku.subjudul ? `<div class="cv-sub">${esc(D.buku.subjudul)}</div>` : ''}
+      </div>
+      <div class="cv-kelas">Kelas ${esc(D.buku.kelas)}</div>
+      ${!adaGambar ? `<div class="cv-tokoh">${M.putra ? `<img src="${esc(M.putra)}">` : ''}${M.putri ? `<img src="${esc(M.putri)}">` : ''}${!M.putra && !M.putri ? '<span>📚</span>' : ''}</div>` : '<div class="cv-spacer"></div>'}
+      ${opsi.guru ? `<div class="cv-guru">📘 EDISI GURU</div>` : `<div class="cv-nama"><div><span>Nama</span><b>:</b><i></i></div><div><span>Kelas</span><b>:</b><i></i></div></div>`}
+      <div class="cv-quote">⭐ Belajar dengan Bismillah, tumbuh dengan akhlak mulia ❤</div>
+      <div class="cv-fase">Fase ${fase} · Tahun Ajaran ${esc(D.buku.tahun_ajaran || '')}</div>
+    </div>`, 'pg-cover');
+
+  // ===== BAGIAN AWAL / AKHIR =====
+  const tocItems = [];
+  const judulBagian = (t, id) => { halamanBaru(id); tambah(`<h1 class="bk-h1 kwn">${esc(t)}</h1>`); };
+  const renderBagian = (g) => {
+    const n = g.nama_bagian.toLowerCase(), id = 'bg-' + g.id_bagian;
+    if (n === 'sampul') return;
+    if (n.includes('petunjuk')) {
+      halamanBaru(id); tocItems.push({ t: 'Petunjuk Penggunaan Buku', id });
+      tambah(papan('Petunjuk Penggunaan Buku'));
+      tambah(`<div class="ws-ins kwn">Setiap bab memiliki bagian-bagian berikut. Perhatikan ikonnya, ya!</div>`);
+      D.rubrik.forEach(r => tambah(`<div class="pet-row tone-${toneRubrik(r.nama_rubrik) || 'none'}"><span class="pet-ic">${esc(r.ikon)}</span><div><b>${esc(r.nama_rubrik)}</b><small>${esc(r.deskripsi)}</small></div></div>`));
+      return;
+    }
+    if (n.includes('daftar isi')) {
+      halamanBaru(id);
+      tambah(papan('Daftar Isi'));
+      tambah(`<div class="toc-slot" data-toc="1"></div>`);
+      return;
+    }
+    if (n.includes('cp') && n.includes('tp')) {
+      halamanBaru(id); tocItems.push({ t: 'Capaian dan Tujuan Pembelajaran', id });
+      tambah(papan('Capaian & Tujuan Pembelajaran'));
+      if (D.cp.length) {
+        tambah(`<div class="rb-head kwn tone-sky"><span class="rb-ico">🎯</span>Capaian Pembelajaran Fase ${fase}</div>`);
+        D.cp.forEach((c, i, a) => tambah(`<div class="tbl-row in-box tone-sky${i === 0 ? ' bx-top' : ''}${i === a.length - 1 ? ' bx-bot' : ''}"><b>${esc(c.elemen)}</b><span>${esc(c.deskripsi_cp)}</span></div>`));
+      }
+      tambah(`<div class="rb-head kwn tone-mint"><span class="rb-ico">🧭</span>Tujuan Pembelajaran Kelas ${esc(D.buku.kelas)}</div>`);
+      const babTp = {};
+      D.bab.forEach(b => (b.id_tp_terkait || '').split(',').filter(Boolean).forEach(t => (babTp[t] = babTp[t] || []).push(b.no_bab)));
+      D.tp.forEach((t, i, a) => tambah(`<div class="tbl-row tp in-box tone-mint${i === 0 ? ' bx-top' : ''}${i === a.length - 1 ? ' bx-bot' : ''}"><b>${esc(t.kode_tp)}</b><span>${esc(t.deskripsi_tp)}</span><em>Bab ${(babTp[t.id_tp] || ['-']).join(', ')}</em></div>`));
+      return;
+    }
+    if (!String(g.isi || '').trim()) return;
+    halamanBaru(id); tocItems.push({ t: g.nama_bagian, id });
+    tambah(papan(g.nama_bagian));
+    teksKeBlok(g.isi).forEach(tambah);
+  };
+
+  D.bagian.filter(g => g.posisi === 'awal').forEach(renderBagian);
+
+  // ===== BAB =====
+  const tpMap = Object.fromEntries(D.tp.map(t => [t.id_tp, t]));
+  D.bab.forEach((b, bi) => {
+    const id = 'bab-' + b.id_bab;
+    halamanBaru(id, 'pg-bab');
+    tocItems.push({ t: b.judul_bab, id, bab: b.no_bab, warna: WARNA_CERIA[bi % WARNA_CERIA.length] });
+    const tps = (b.id_tp_terkait || '').split(',').filter(Boolean).map(t => tpMap[t]).filter(Boolean);
+    tambah(papan(b.judul_bab, 'BAB ' + b.no_bab, true));
+    tambah(`<div class="bab-info">${b.tujuan_bab ? `<p>🌟 ${esc(b.tujuan_bab)}</p>` : ''}
+      ${tps.length ? `<div class="bab-tp">${tps.map(t => `<span title="${esc(t.deskripsi_tp)}">🎯 ${esc(t.kode_tp)}</span>`).join('')}</div>` : ''}</div>`);
+
+    D.rubrik.forEach(r => {
+      const isi = String(b.konten[r.id_rubrik] || '').trim();
+      const uji = /uji/i.test(r.nama_rubrik);
+      if (uji) {
+        if (!isi && !b.soal.length) return;
+        // ===== LEMBAR LATIHAN (halaman baru, gaya LKS) =====
+        halamanBaru('', 'pg-ws');
+        tambah(papan('Uji Kemampuan', `Bab ${b.no_bab} · ${b.judul_bab}`));
+        tambah(`<div class="ws-nama kwn"><div><span>Nama</span>:<i></i></div><div><span>Kelas</span>:<i></i></div></div>`);
+        const pertama = isi.split('\n').map(x => x.trim()).find(x => x && !/^(\[gambar:|[-•]\s|\d+[.)]\s)/i.test(x)) || '';
+        const ins = pertama && pertama.length <= 160 ? pertama : 'Jawablah pertanyaan berikut dengan benar!';
+        tambah(`<div class="ws-ins kwn">✏️ ${tebal(ins)}</div>`);
+        b.soal.forEach((s, i) => {
+          const c = WARNA_CERIA[i % WARNA_CERIA.length];
+          const jawab = s.tipe === 'PG'
+            ? `<div class="sl-opsi">${(s.opsi || []).map((o, j) => `<span><b>${String.fromCharCode(97 + j)}.</b> ${esc(String(o).replace(/^[a-e][.)]\s*/i, ''))}</span>`).join('')}</div>`
+            : `<div class="sl-jawab">${s.tipe === 'uraian' ? '<i></i><i></i>' : '<i></i>'}</div>`;
+          const kunci = opsi.guru && (s.kunci || s.pembahasan) ? `<div class="sl-kunci">✔ Kunci: ${esc(s.kunci || '-')}${s.pembahasan ? ' — ' + esc(s.pembahasan) : ''}</div>` : '';
+          tambah(`<div class="ws-soal" style="--c:${c}">${bunga((i + 1) + '.', c)}<div class="ws-q"><p>${tebal(s.pertanyaan)}</p>${jawab}${kunci}</div></div>`);
+        });
+        tambah(`<div class="ws-end">❤ Selamat Mengerjakan! ❤</div>`);
+        return;
+      }
+      if (!isi) return;
+      const tone = toneRubrik(r.nama_rubrik);
+      tambah(`<div class="rb-head kwn tone-${tone || 'none'}"><span class="rb-ico">${esc(r.ikon)}</span>${esc(r.nama_rubrik)}<span class="rb-star">⭐</span></div>`);
+      teksKeBlok(isi, tone).forEach(tambah);
+    });
+  });
+
+  D.bagian.filter(g => g.posisi === 'akhir').forEach(renderBagian);
+  tutup();
+
+  // ===== SAMPUL BELAKANG (jumlah halaman genap) =====
+  if ((pages.length + 1) % 2 === 1) pages.push({ html: '', nomor: false, cls: 'pg-kosong' });
+  pages.push({ html: `
+    <div class="cover2 back" style="--warna:${warna}">
+      <div class="cv-sun"></div><div class="cv-clouds"></div><div class="cv-grass"></div>
+      <div class="cv-school">${esc(D.sekolah)}</div>
+      <div class="cv-tokoh kecil">${M.putra ? `<img src="${esc(M.putra)}">` : ''}${M.putri ? `<img src="${esc(M.putri)}">` : ''}${!M.putra && !M.putri ? '<span>🌙</span>' : ''}</div>
+      <div class="cv-blurb">Buku <b>${esc(D.buku.judul)}</b> disusun untuk murid kelas ${esc(D.buku.kelas)} dengan memadukan Kurikulum Merdeka dan nilai-nilai <b>Islamic Worldview</b>: Qur'ani, Tauhid, Adab, dan Hikmah.</div>
+      <div class="cv-fase">${esc(D.mapel.nama_mapel)} · Kelas ${esc(D.buku.kelas)} · ${esc(D.buku.tahun_ajaran || '')}</div>
+    </div>`, nomor: false, cls: 'pg-cover', utuh: true });
+
+  // ===== Daftar isi dengan nomor halaman sebenarnya =====
+  const tocHtml = tocItems.map(it => it.bab
+    ? `<div class="toc-row bab" style="--c:${it.warna}">${bunga(it.bab, it.warna)}<span>${esc(it.t)}</span><i></i><b>${anchor[it.id] ?? ''}</b></div>`
+    : `<div class="toc-row"><span>${esc(it.t)}</span><i></i><b>${anchor[it.id] ?? ''}</b></div>`).join('');
+  pages.forEach(p => { p.html = p.html.replace(/<div class="toc-slot" data-toc="1"><\/div>/, `<div class="toc">${tocHtml}</div>`); });
+
+  ukur.remove();
+  return pages;
+}
+
+/** HTML satu halaman siap tampil */
+function htmlHalaman(p, i, D) {
+  if (p.utuh) return `<div class="pg ${p.cls}">${p.html}</div>`;
+  return `<div class="pg ${p.cls || ''}"><div class="pg-body">${p.html}</div>
+    ${p.nomor ? `<div class="pg-foot"><span>${esc(D.buku.judul)}</span>${bunga(i, D.mapel.warna_tema || '#2A9D8F')}</div>` : ''}</div>`;
+}
+
+// ============================================
+// HALAMAN PRATINJAU
+// ============================================
+Pages.pratinjau = async (el) => {
+  const id = hashParam('id');
+  el.innerHTML = loadingCard();
+  const list = (await API.call('listBuku')).data;
+  if (!list.length) { el.innerHTML = `<div class="glass card empty"><div class="empty-ic">📖</div><h3>Belum ada buku</h3><a class="btn btn-gold" href="#/buku">＋ Buat buku</a></div>`; return; }
+  const idAktif = id && list.find(b => b.id_buku === id) ? id : list[0].id_buku;
+  if (!id) history.replaceState(null, '', `#/pratinjau?id=${idAktif}`);
+
+  el.innerHTML = `
+    <div class="glass card toolbar-card fb-toolbar">
+      <label class="inline">Buku <select id="pv-buku">${list.map(b => `<option value="${esc(b.id_buku)}" ${b.id_buku === idAktif ? 'selected' : ''}>${esc(b.judul)} — Kelas ${esc(b.kelas)}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" id="pv-guru"> Buku Guru (tampilkan kunci)</label>
+      <div class="toolbar-actions">
+        <a class="btn btn-ghost btn-sm" href="#/editor?id=${esc(idAktif)}">✍️ Editor</a>
+        <a class="btn btn-ghost btn-sm" href="#/aset?id=${esc(idAktif)}">🖼️ Gambar</a>
+        <button class="btn btn-gold btn-sm" id="pv-pdf">🖨️ Simpan sebagai PDF</button>
+      </div>
+    </div>
+    <div class="glass card fb-wrap" id="fb-wrap">${loadingCard('Menyusun halaman buku...')}</div>`;
+  $('#pv-buku', el).onchange = e => go('pratinjau', { id: e.target.value });
+
+  let D;
+  try { D = (await API.call('getBukuLengkap', { id_buku: idAktif })).data; }
+  catch (err) { $('#fb-wrap', el).innerHTML = `<p>⚠️ ${esc(err.message)}</p>`; return; }
+  D.lebar = Number(String(D.buku.lebar_cm).replace(',', '.')) || 17.6;
+  D.tinggi = Number(String(D.buku.tinggi_cm).replace(',', '.')) || 25;
+  D.fs = Number(D.buku.ukuran_font || 13);
+  try { await document.fonts.ready; } catch (e) { }
+
+  let pages = [], flipped = 0, single = false, idx = 0;
+  const wrap = $('#fb-wrap', el);
+
+  const bangun = () => {
+    pages = susunHalaman(D, { guru: $('#pv-guru', el).checked });
+    single = wrap.clientWidth < 760;
+    const css = `--pw:${D.lebar}cm;--ph:${D.tinggi}cm;--fs:${D.fs}pt;--warna:${D.mapel.warna_tema || '#2A9D8F'}`;
+    if (single) {
+      wrap.innerHTML = `<div class="fb-stage single" style="${css}"><div class="fb-scale"><div class="fb-single"></div></div></div>${kontrol()}`;
+    } else {
+      const L = pages.length / 2;
+      let leaves = '';
+      for (let i = 0; i < L; i++) {
+        leaves += `<div class="leaf" data-i="${i}"><div class="face front">${htmlHalaman(pages[2 * i], 2 * i, D)}</div><div class="face back">${htmlHalaman(pages[2 * i + 1], 2 * i + 1, D)}</div></div>`;
+      }
+      wrap.innerHTML = `<div class="fb-stage" style="${css}"><div class="fb-scale"><div class="fb-book">${leaves}</div></div></div>${kontrol()}`;
+    }
+    pasangKontrol();
+    skala();
+    tampil(false);
+  };
+
+  const kontrol = () => `
+    <div class="fb-ctrl">
+      <button class="btn btn-ghost" id="fb-awal" title="Sampul">⏮</button>
+      <button class="btn btn-ghost" id="fb-prev">◀ Sebelumnya</button>
+      <span id="fb-info" class="chip"></span>
+      <button class="btn btn-gold" id="fb-next">Berikutnya ▶</button>
+      <button class="btn btn-ghost" id="fb-akhir" title="Sampul belakang">⏭</button>
+    </div>
+    <p class="muted small center">Klik sisi kanan buku untuk membalik ke depan, sisi kiri untuk kembali. Bisa juga pakai tombol ← → di keyboard. Total ${pages.length} halaman.</p>`;
+
+  const skala = () => {
+    const stage = $('.fb-stage', wrap), sc = $('.fb-scale', wrap);
+    if (!stage) return;
+    const tmp = document.createElement('div'); tmp.className = 'pg'; tmp.style.cssText = stage.getAttribute('style'); tmp.style.position = 'absolute'; tmp.style.visibility = 'hidden';
+    document.body.appendChild(tmp); const pw = tmp.offsetWidth, ph = tmp.offsetHeight; tmp.remove();
+    const bw = single ? pw : pw * 2;
+    const maxW = stage.clientWidth - 20, maxH = Math.max(420, window.innerHeight - 300);
+    const s = Math.min(1, maxW / bw, maxH / ph);
+    sc.style.transform = `scale(${s})`;
+    sc.style.width = bw + 'px'; sc.style.height = ph + 'px';
+    stage.style.height = (ph * s + 20) + 'px';
+  };
+
+  const tampil = (anim = true) => {
+    const info = $('#fb-info', wrap);
+    if (single) {
+      $('.fb-single', wrap).innerHTML = htmlHalaman(pages[idx], idx, D);
+      info.textContent = idx === 0 ? 'Sampul' : (idx === pages.length - 1 ? 'Sampul belakang' : `Halaman ${idx} / ${pages.length - 1}`);
+      return;
+    }
+    const leaves = $$('.leaf', wrap), L = leaves.length;
+    leaves.forEach((lf, i) => {
+      const f = i < flipped;
+      if (lf.classList.contains('flipped') !== f && anim) {
+        lf.style.zIndex = 500;
+        setTimeout(() => { lf.style.zIndex = f ? i + 1 : L - i; }, 750);
+      } else lf.style.zIndex = f ? i + 1 : L - i;
+      lf.classList.toggle('flipped', f);
+    });
+    const book = $('.fb-book', wrap);
+    book.classList.toggle('closed-front', flipped === 0);
+    book.classList.toggle('closed-back', flipped === L);
+    const kiri = 2 * flipped - 1, kanan = 2 * flipped;
+    info.textContent = flipped === 0 ? 'Sampul' : (flipped === L ? 'Sampul belakang' : `Halaman ${kiri}–${kanan} / ${pages.length - 1}`);
+  };
+
+  const maju = () => { if (single) { if (idx < pages.length - 1) { idx++; tampil(); } return; } if (flipped < pages.length / 2) { flipped++; tampil(); } };
+  const mundur = () => { if (single) { if (idx > 0) { idx--; tampil(); } return; } if (flipped > 0) { flipped--; tampil(); } };
+
+  const pasangKontrol = () => {
+    $('#fb-next', wrap).onclick = maju;
+    $('#fb-prev', wrap).onclick = mundur;
+    $('#fb-awal', wrap).onclick = () => { flipped = 0; idx = 0; tampil(); };
+    $('#fb-akhir', wrap).onclick = () => { flipped = pages.length / 2; idx = pages.length - 1; tampil(); };
+    $('.fb-stage', wrap).onclick = (e) => {
+      if (e.target.closest('button,a')) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      (e.clientX - r.left > r.width / 2) ? maju() : mundur();
+    };
+  };
+
+  const onKey = (e) => {
+    if (State.route !== 'pratinjau' || document.querySelector('.modal-wrap')) return;
+    if (e.key === 'ArrowRight') maju();
+    if (e.key === 'ArrowLeft') mundur();
+  };
+  document.removeEventListener('keydown', window.__fbKey || (() => { }));
+  window.__fbKey = onKey;
+  document.addEventListener('keydown', onKey);
+  window.onresize = () => { if (State.route === 'pratinjau') skala(); };
+
+  $('#pv-guru', el).onchange = () => { flipped = 0; idx = 0; bangun(); };
+  $('#pv-pdf', el).onclick = () => cetakPdf(pages, D, $('#pv-guru', el).checked);
+  bangun();
+};
+
+/** Cetak semua halaman lewat dialog print browser → "Simpan sebagai PDF" */
+async function cetakPdf(pages, D, guru) {
+  document.getElementById('print-root')?.remove();
+  document.getElementById('print-style')?.remove();
+  const root = document.createElement('div');
+  root.id = 'print-root';
+  root.style.cssText = `--pw:${D.lebar}cm;--ph:${D.tinggi}cm;--fs:${D.fs}pt;--warna:${D.mapel.warna_tema || '#2A9D8F'}`;
+  root.innerHTML = pages.map((p, i) => htmlHalaman(p, i, D)).join('');
+  document.body.appendChild(root);
+  const st = document.createElement('style');
+  st.id = 'print-style';
+  st.textContent = `@page { size: ${D.lebar}cm ${D.tinggi}cm; margin: 0; }`;
+  document.head.appendChild(st);
+  showLoading(true, 'Menyiapkan gambar untuk PDF...');
+  await Promise.all($$('img', root).map(img => img.complete ? 0 : new Promise(r => { img.onload = img.onerror = r; })));
+  showLoading(false);
+  document.body.classList.add('printing');
+  const lama = document.title;
+  document.title = D.buku.judul + (guru ? ' - Buku Guru' : ' - Buku Siswa');
+  toast('Di jendela cetak, pilih Tujuan: "Simpan sebagai PDF", lalu klik Simpan.', 'info');
+  setTimeout(() => {
+    window.print();
+    document.body.classList.remove('printing');
+    document.title = lama;
+    root.remove(); st.remove();
+  }, 300);
+}
+
+// ============================================
+// GAMBAR & PROMPT
+// ============================================
+function buatPrompt(it, ctx) {
+  return `Buatkan SATU gambar ilustrasi untuk buku pelajaran ${ctx.mapel} kelas ${ctx.kelas} SD (anak usia ±${Number(ctx.kelas) + 6} tahun)` +
+    (it.judul_bab ? `, bab "${it.judul_bab}"` : '') + `.\n\n` +
+    `ISI GAMBAR: ${it.deskripsi}\n\n` +
+    `GAYA: ${ctx.gaya}\n\n` +
+    `FORMAT: horizontal 4:3, resolusi tinggi, objek utama jelas dan mudah dihitung/dikenali anak, cocok dicetak di buku.`;
+}
+function buatPromptSampul(ctx) {
+  return `Buatkan ilustrasi SAMPUL buku pelajaran anak SD: ${ctx.mapel} kelas ${ctx.kelas}, judul buku "${ctx.judul}".\n\n` +
+    `ISI GAMBAR: pemandangan halaman sekolah Islam yang asri — langit biru cerah berawan, matahari tersenyum, pepohonan dan bunga warna-warni, rumput hijau. Di tengah-bawah, seorang anak laki-laki muslim dan seorang anak perempuan muslim duduk di rumput sedang belajar ${ctx.mapel} dengan gembira (misalnya membaca buku, menghitung benda, atau menulis). Boleh ada tumpukan buku, tas sekolah, kupu-kupu, dan bintang kecil sebagai hiasan.\n\n` +
+    `TATA LETAK: format POTRET rasio 5:7. Biarkan sepertiga bagian ATAS berupa langit yang lapang (untuk judul), dan sedikit ruang kosong di bagian BAWAH (untuk kolom nama).\n\n` +
+    `GAYA: ${ctx.gaya}\n\n` +
+    `PENTING: JANGAN menulis huruf, kata, angka, atau papan nama apa pun di gambar — judul ditambahkan sendiri.`;
+}
+function buatPromptMaskot(jenis, ctx) {
+  const putra = jenis === 'PUTRA';
+  return `Buatkan karakter MASKOT buku anak SD: seorang anak ${putra ? 'laki-laki' : 'perempuan'} muslim Indonesia usia 7 tahun bernama ${putra ? 'Ahmad' : 'Aisyah'}.\n\n` +
+    `PENAMPILAN: ${putra ? 'rambut hitam rapi, memakai peci hitam, kemeja seragam SD putih lengan pendek dengan dasi merah, celana panjang merah, sepatu hitam, membawa tas punggung biru' : 'memakai jilbab putih menutup dada, baju seragam SD putih lengan panjang, rok panjang merah, sepatu hitam, memeluk buku berwarna merah muda'}. Wajah ceria, mata besar berbinar, pipi merona, tersenyum lebar.\n\n` +
+    `POSE: berdiri SELURUH BADAN terlihat dari kepala sampai kaki, ${putra ? 'satu tangan melambai/mengepal semangat' : 'satu tangan melambai ramah'}, menghadap sedikit ke ${putra ? 'kanan' : 'kiri'}.\n\n` +
+    `GAYA: kartun chibi lucu seperti ilustrasi buku anak, garis luar tebal dan rapi, warna cerah.\n\n` +
+    `LATAR: PUTIH POLOS bersih (atau transparan), tanpa bayangan, tanpa objek lain, tanpa teks. Format persegi 1:1, karakter di tengah.`;
+}
+
+async function salin(teks) {
+  try { await navigator.clipboard.writeText(teks); }
+  catch (e) { const t = document.createElement('textarea'); t.value = teks; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  toast('Prompt disalin. Tempel (⌘ + V) ke ChatGPT atau Gemini.');
+}
+
+/** Perkecil gambar sebelum diunggah (maks 1600 px, JPEG) */
+function perkecilGambar(file, maks = 1600, pertahankanPng = false) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maks / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d');
+      if (pertahankanPng) {
+        g.drawImage(img, 0, 0, c.width, c.height);
+        resolve({ base64: c.toDataURL('image/png').split(',')[1], mimeType: 'image/png', fileName: file.name.replace(/\.\w+$/, '') + '.png' });
+      } else {
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        resolve({ base64: c.toDataURL('image/jpeg', 0.9).split(',')[1], mimeType: 'image/jpeg', fileName: file.name.replace(/\.\w+$/, '') + '.jpg' });
+      }
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function pilihFile() {
+  return new Promise(resolve => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp';
+    inp.onchange = () => resolve(inp.files[0] || null); inp.click();
+  });
+}
+
+Pages.aset = async (el) => {
+  const id = hashParam('id');
+  el.innerHTML = loadingCard();
+  const list = (await API.call('listBuku')).data;
+  if (!list.length) { el.innerHTML = `<div class="glass card empty"><div class="empty-ic">🖼️</div><h3>Belum ada buku</h3><a class="btn btn-gold" href="#/buku">＋ Buat buku</a></div>`; return; }
+  const idAktif = id && list.find(b => b.id_buku === id) ? id : list[0].id_buku;
+  if (!id) history.replaceState(null, '', `#/aset?id=${idAktif}`);
+
+  el.innerHTML = loadingCard('Mengumpulkan gambar...');
+  let G;
+  try { G = (await API.call('listGambarBuku', { id_buku: idAktif })).data; }
+  catch (err) { el.innerHTML = `<div class="glass card empty"><p>⚠️ ${esc(err.message)}</p></div>`; return; }
+  const ctx = () => ({ mapel: G.mapel.nama_mapel, kelas: G.buku.kelas, judul: G.buku.judul, gaya: G.gaya });
+
+  const draw = () => {
+    const sudah = G.items.filter(x => x.fileId).length;
+    el.innerHTML = `
+      <div class="glass card toolbar-card">
+        <label class="inline">Buku <select id="gb-buku">${list.map(b => `<option value="${esc(b.id_buku)}" ${b.id_buku === idAktif ? 'selected' : ''}>${esc(b.judul)} — Kelas ${esc(b.kelas)}</option>`).join('')}</select></label>
+        <span class="chip chip-gold">${sudah}/${G.items.length} gambar terpasang</span>
+        <div class="toolbar-actions"><a class="btn btn-ghost btn-sm" href="#/pratinjau?id=${esc(idAktif)}">📖 Pratinjau</a></div>
+      </div>
+      <div class="glass card">
+        <div class="card-head"><h3>🎨 Cara pakai</h3></div>
+        <ol class="howto">
+          <li>Klik <b>📋 Salin Prompt</b> pada gambar yang ingin dibuat.</li>
+          <li>Buka <b>ChatGPT</b> atau <b>Gemini</b>, tempel (⌘ + V), kirim. Unduh gambar hasilnya.</li>
+          <li>Kembali ke sini, klik <b>⬆ Unggah</b>, pilih gambar tadi. Selesai — gambar langsung masuk pratinjau & cetakan.</li>
+          <li>Mulailah dari <b>Maskot Ahmad & Aisyah</b> (cukup sekali untuk semua buku), lalu <b>Sampul</b>, lalu gambar isi.</li>
+        </ol>
+        <details><summary class="small"><b>Gaya gambar</b> (dipakai di semua prompt — ubah agar seragam)</summary>
+          <textarea id="gb-gaya" rows="4">${esc(G.gaya)}</textarea>
+          <div class="card-actions end"><button class="btn btn-ghost btn-sm" id="gb-gaya-save">Simpan gaya</button></div>
+        </details>
+      </div>
+
+      <div class="grid cards gb-grid">
+        <div class="glass card gb-card sampul">
+          <div class="gb-thumb tall">${G.buku.url_sampul ? `<img src="${esc(G.buku.url_sampul)}">` : '<span>📚</span>'}</div>
+          <div class="gb-meta"><span class="chip chip-gold">Sampul</span><p><b>Gambar sampul depan</b></p></div>
+          <div class="card-actions">
+            <button class="btn btn-ghost btn-sm" data-copy-sampul>📋 Salin Prompt</button>
+            <button class="btn btn-gold btn-sm" data-up-sampul>⬆ Unggah</button>
+            ${G.buku.url_sampul ? `<button class="btn btn-ghost btn-sm danger-text" data-del-sampul>Lepas</button>` : ''}
+          </div>
+        </div>
+        ${['PUTRA', 'PUTRI'].map(j => {
+          const url = (G.maskot || {})[j === 'PUTRA' ? 'putra' : 'putri'];
+          return `<div class="glass card gb-card ${url ? 'done' : ''}">
+            <div class="gb-thumb tall putih">${url ? `<img src="${esc(url)}" style="object-fit:contain">` : `<span>${j === 'PUTRA' ? '👦' : '🧕'}</span>`}</div>
+            <div class="gb-meta"><span class="chip chip-gold">Maskot · semua buku</span><p><b>${j === 'PUTRA' ? 'Ahmad (putra)' : 'Aisyah (putri)'}</b> — muncul di sampul, papan judul, dan lembar latihan.</p></div>
+            <div class="card-actions">
+              <button class="btn btn-ghost btn-sm" data-copy-msk="${j}">📋 Salin Prompt</button>
+              <button class="btn btn-gold btn-sm" data-up-msk="${j}">⬆ ${url ? 'Ganti' : 'Unggah'}</button>
+              ${url ? `<button class="btn btn-ghost btn-sm danger-text" data-del-msk="${j}">Lepas</button>` : ''}
+            </div></div>`;
+        }).join('')}
+        ${G.items.map((it, i) => `
+          <div class="glass card gb-card ${it.fileId ? 'done' : ''}">
+            <div class="gb-thumb">${it.url ? `<img src="${esc(it.url)}" loading="lazy">` : '<span>🖼️</span>'}</div>
+            <div class="gb-meta"><span class="chip">Bab ${it.no_bab || '-'} · ${esc(it.rubrik)}</span><p>${esc(it.deskripsi)}</p></div>
+            <div class="card-actions">
+              <button class="btn btn-ghost btn-sm" data-copy="${i}">📋 Salin Prompt</button>
+              <button class="btn btn-gold btn-sm" data-up="${i}">⬆ ${it.fileId ? 'Ganti' : 'Unggah'}</button>
+              ${it.fileId ? `<button class="btn btn-ghost btn-sm danger-text" data-del="${i}">Lepas</button>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+      ${!G.items.length ? `<div class="glass card empty"><p class="muted">Belum ada penanda <b>[Gambar: ...]</b> di buku ini. Tulis bab dengan AI dulu, atau tambahkan baris <code>[Gambar: deskripsi]</code> sendiri di editor.</p></div>` : ''}`;
+
+    $('#gb-buku', el).onchange = e => go('aset', { id: e.target.value });
+    $('#gb-gaya-save', el).onclick = async () => {
+      try { const r = await API.call('savePengaturan', { GAYA_GAMBAR: $('#gb-gaya', el).value }, { loading: 'Menyimpan...' }); G.gaya = r.data.GAYA_GAMBAR; State.boot.pengaturan = r.data; toast('Gaya gambar disimpan.'); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('[data-copy-sampul]', el).onclick = () => salin(buatPromptSampul(ctx()));
+    $('[data-up-sampul]', el).onclick = async () => {
+      const f = await pilihFile(); if (!f) return;
+      try { const g = await perkecilGambar(f); const r = await API.call('uploadSampul', { id_buku: idAktif, ...g }, { loading: 'Mengunggah sampul...' }); G.buku.url_sampul = r.data.url; toast(r.message); draw(); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+    $('[data-del-sampul]', el)?.addEventListener('click', async () => {
+      try { await API.call('uploadSampul', { id_buku: idAktif, hapus: true }); G.buku.url_sampul = ''; draw(); } catch (err) { toast(err.message, 'error'); }
+    });
+    $$('[data-copy-msk]', el).forEach(b => b.onclick = () => salin(buatPromptMaskot(b.dataset.copyMsk, ctx())));
+    $$('[data-up-msk]', el).forEach(b => b.onclick = async () => {
+      const f = await pilihFile(); if (!f) return;
+      try {
+        const g = await perkecilGambar(f, 1000, true);
+        const r = await API.call('uploadMaskot', { jenis: b.dataset.upMsk, ...g }, { loading: 'Mengunggah maskot...' });
+        G.maskot = G.maskot || {}; G.maskot[b.dataset.upMsk === 'PUTRA' ? 'putra' : 'putri'] = r.data.url; toast(r.message); draw();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $$('[data-del-msk]', el).forEach(b => b.onclick = async () => {
+      try { await API.call('uploadMaskot', { jenis: b.dataset.delMsk, hapus: true }); G.maskot[b.dataset.delMsk === 'PUTRA' ? 'putra' : 'putri'] = ''; draw(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+    $$('[data-copy]', el).forEach(b => b.onclick = () => salin(buatPrompt(G.items[Number(b.dataset.copy)], ctx())));
+    $$('[data-up]', el).forEach(b => b.onclick = async () => {
+      const it = G.items[Number(b.dataset.up)];
+      const f = await pilihFile(); if (!f) return;
+      try {
+        const g = await perkecilGambar(f);
+        const r = await API.call('uploadGambar', { id_konten: it.id_konten, index: it.index, ...g }, { loading: 'Mengunggah gambar...' });
+        it.fileId = r.data.fileId; it.url = r.data.url; toast(r.message); draw();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $$('[data-del]', el).forEach(b => b.onclick = async () => {
+      const it = G.items[Number(b.dataset.del)];
+      try { await API.call('hapusGambar', { id_konten: it.id_konten, index: it.index }); it.fileId = ''; it.url = ''; draw(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  };
+  draw();
+};
