@@ -456,16 +456,76 @@ async function cetakPdf(pages, D, guru) {
 // ============================================
 // GAMBAR & PROMPT
 // ============================================
+// ---------- Variasi tokoh, pakaian & latar agar gambar tidak seragam ----------
+const VARIASI_GAMBAR = {
+  putra: [
+    'baju koko biru muda lengan panjang, celana panjang krem, peci putih',
+    'kaos lengan panjang hijau, celana panjang jeans, tanpa peci',
+    'kemeja batik anak warna cokelat-oranye, celana panjang hitam, peci hitam',
+    'baju olahraga sekolah lengan panjang biru-putih, sepatu kets',
+    'gamis/jubah anak putih, peci rajut putih',
+    'kemeja kotak-kotak merah lengan panjang, celana panjang abu-abu',
+    'sweater kuning, celana panjang biru dongker',
+    'seragam pramuka cokelat dengan celana panjang, peci hitam'
+  ],
+  putri: [
+    'gamis merah muda dan jilbab ungu muda menutup dada',
+    'tunik kuning, rok panjang biru, jilbab putih',
+    'gamis hijau tosca dan jilbab krem',
+    'baju olahraga lengan panjang dan celana panjang, jilbab instan olahraga biru',
+    'baju batik lengan panjang, rok panjang cokelat, jilbab oranye',
+    'sweater lavender, rok panjang abu-abu, jilbab putih',
+    'seragam pramuka cokelat dengan rok panjang, jilbab cokelat',
+    'gamis biru muda bermotif bunga kecil, jilbab biru dongker'
+  ],
+  pendamping: [
+    'seorang ustadzah (guru perempuan) berjilbab lebar dan bergamis sopan yang sedang membimbing dengan ramah',
+    'seorang ustadz (guru laki-laki) berpeci dan berkemeja batik yang sedang menjelaskan dengan ceria',
+    'ayah berbaju koko dan berpeci yang tersenyum hangat',
+    'ibu bergamis dan berjilbab lebar yang penuh kasih sayang',
+    'teman-teman sekelas (laki-laki dan perempuan) dengan pakaian berbeda-beda yang sedang bekerja sama',
+    'kakek berpeci dan nenek berjilbab yang sedang bercerita',
+    'kakak laki-laki atau kakak perempuan yang membantu belajar',
+    'penjual di pasar tradisional yang ramah (berpakaian sopan)'
+  ],
+  latar: [
+    'ruang kelas yang cerah dengan papan tulis dan rak buku',
+    'ruang keluarga di rumah yang hangat',
+    'teras masjid yang bersih dan sejuk',
+    'halaman sekolah dengan pohon rindang dan bunga',
+    'pasar tradisional yang tertata dan bersih',
+    'kebun sayur dan buah di belakang rumah',
+    'dapur rumah yang rapi',
+    'taman bermain dengan rumput hijau'
+  ]
+};
+function acakTetap(teks, n, geser = 0) {
+  let h = geser * 7919;
+  for (const ch of String(teks)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0x27d4eb2d + geser) >>> 0;
+  return ((h ^ (h >>> 15)) >>> 0) % n;
+}
+
 function buatPrompt(it, ctx) {
+  const d = it.deskripsi || '';
+  const V = VARIASI_GAMBAR;
+  const pa = V.putra[acakTetap(d, V.putra.length, 1)];
+  const pi = V.putri[acakTetap(d, V.putri.length, 2)];
+  const pd = V.pendamping[acakTetap(d, V.pendamping.length, 3)];
+  const lt = V.latar[acakTetap(d, V.latar.length, 4)];
   return `Buatkan SATU gambar ilustrasi untuk buku pelajaran ${ctx.mapel} kelas ${ctx.kelas} SD (anak usia ±${Number(ctx.kelas) + 6} tahun)` +
     (it.judul_bab ? `, bab "${it.judul_bab}"` : '') + `.\n\n` +
-    `ISI GAMBAR: ${it.deskripsi}\n\n` +
+    `ISI GAMBAR: ${d}\n\n` +
+    `TOKOH: ikuti tokoh yang disebut di isi gambar. Bila ada tokoh dewasa atau teman, gambarkan sesuai perannya. Jika isi gambar tidak menyebut tokoh dewasa dan suasananya cocok, boleh tambahkan ${pd}.\n\n` +
+    `PAKAIAN (WAJIB BERVARIASI, JANGAN seragam sekolah merah-putih kecuali isi gambar menyebut "seragam"): anak laki-laki memakai ${pa}; anak perempuan memakai ${pi}. Semua pakaian sopan dan menutup aurat sesuai usia.\n\n` +
+    `LATAR: sesuai isi gambar; bila tidak disebutkan, gunakan ${lt}.\n\n` +
     `GAYA: ${ctx.gaya}\n\n` +
-    `FORMAT: horizontal 4:3, resolusi tinggi, objek utama jelas dan mudah dihitung/dikenali anak, cocok dicetak di buku.`;
+    `FORMAT: horizontal 4:3, resolusi tinggi, objek utama jelas dan mudah dihitung/dikenali anak, cocok dicetak di buku. Tanpa teks atau tulisan di dalam gambar.`;
 }
 function buatPromptSampul(ctx) {
   return `Buatkan ilustrasi SAMPUL buku pelajaran anak SD: ${ctx.mapel} kelas ${ctx.kelas}, judul buku "${ctx.judul}".\n\n` +
-    `ISI GAMBAR: pemandangan halaman sekolah Islam yang asri — langit biru cerah berawan, matahari tersenyum, pepohonan dan bunga warna-warni, rumput hijau. Di tengah-bawah, seorang anak laki-laki muslim dan seorang anak perempuan muslim duduk di rumput sedang belajar ${ctx.mapel} dengan gembira (misalnya membaca buku, menghitung benda, atau menulis). Boleh ada tumpukan buku, tas sekolah, kupu-kupu, dan bintang kecil sebagai hiasan.\n\n` +
+    `ISI GAMBAR: pemandangan halaman sekolah Islam yang asri — langit biru cerah berawan, matahari tersenyum, pepohonan dan bunga warna-warni, rumput hijau. Di tengah-bawah, seorang anak laki-laki muslim (memakai baju koko atau kemeja batik berwarna cerah dan peci) dan seorang anak perempuan muslim (memakai gamis atau tunik berwarna lembut dan jilbab menutup dada) duduk di rumput sedang belajar ${ctx.mapel} dengan gembira, ditemani seorang ustadzah yang tersenyum di dekat mereka (misalnya membaca buku, menghitung benda, atau menulis). Boleh ada tumpukan buku, tas sekolah, kupu-kupu, dan bintang kecil sebagai hiasan.\n\n` +
     `TATA LETAK: format POTRET rasio 5:7. Biarkan sepertiga bagian ATAS berupa langit yang lapang (untuk judul), dan sedikit ruang kosong di bagian BAWAH (untuk kolom nama).\n\n` +
     `GAYA: ${ctx.gaya}\n\n` +
     `PENTING: JANGAN menulis huruf, kata, angka, atau papan nama apa pun di gambar — judul ditambahkan sendiri.`;
