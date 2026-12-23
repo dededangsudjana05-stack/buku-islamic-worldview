@@ -155,6 +155,26 @@ function susunHalaman(D, opsi = {}) {
       <div class="cv-fase">Fase ${fase} · Tahun Ajaran ${esc(D.buku.tahun_ajaran || '')}</div>
     </div>`, 'pg-cover');
 
+  // ===== HALAMAN IDENTITAS (balik sampul) =====
+  const I = D.identitas || {};
+  const timRow = (k, v) => String(v || '').trim() ? `<div class="idt-row"><span>${esc(k)}</span><b>${esc(String(v).replace(/\n/g, ', '))}</b></div>` : '';
+  halamanUtuh(`
+    <div class="idt-page">
+      <div class="idt-top">
+        <div class="idt-judul">${esc(D.buku.judul)}</div>
+        <div class="idt-sub">${esc(D.mapel.nama_mapel)} untuk Kelas ${esc(D.buku.kelas)} SD · Fase ${fase}${opsi.guru ? ' · Buku Guru' : ' · Buku Siswa'}</div>
+      </div>
+      <div class="idt-tim">
+        ${timRow('Penulis', I.penulis)}${timRow('Editor', I.editor)}${timRow('Penelaah', I.penelaah)}${timRow('Ilustrator', I.ilustrator)}${timRow('Desain Sampul & Tata Letak', I.desain)}
+        ${!I.penulis && !I.editor ? '<p class="idt-kosong">(Isi tim penyusun di Editor → Bagian awal & akhir → Identitas Buku)</p>' : ''}
+      </div>
+      <div class="idt-bawah">
+        <div class="idt-penerbit"><span>Diterbitkan oleh</span><b>${esc(I.penerbit || D.sekolah)}</b>${I.alamat ? `<small>${esc(I.alamat)}</small>` : ''}</div>
+        <div class="idt-meta">${esc([I.kota, I.tahun].filter(Boolean).join(', '))}${I.cetakan ? ' · ' + esc(I.cetakan) : ''}${I.isbn ? `<br>ISBN: ${esc(I.isbn)}` : ''}</div>
+        <p class="idt-hak">© ${esc(I.tahun || '')} ${esc(I.penerbit || D.sekolah)}. ${esc(I.hak_cipta || '')}</p>
+      </div>
+    </div>`, 'pg-idt');
+
   // ===== BAGIAN AWAL / AKHIR =====
   const tocItems = [];
   const judulBagian = (t, id) => { halamanBaru(id); tambah(`<h1 class="bk-h1 kwn">${esc(t)}</h1>`); };
@@ -187,10 +207,18 @@ function susunHalaman(D, opsi = {}) {
       D.tp.forEach((t, i, a) => tambah(`<div class="tbl-row tp in-box tone-mint${i === 0 ? ' bx-top' : ''}${i === a.length - 1 ? ' bx-bot' : ''}"><b>${esc(t.kode_tp)}</b><span>${esc(t.deskripsi_tp)}</span><em>Bab ${(babTp[t.id_tp] || ['-']).join(', ')}</em></div>`));
       return;
     }
+    if (n.includes('profil') && !String(g.isi || '').trim() && (I.profil || []).length) {
+      halamanBaru(id); tocItems.push({ t: 'Profil Tim Penyusun', id });
+      tambah(papan('Profil Tim Penyusun'));
+      I.profil.forEach((p, i) => tambah(`<div class="pr-card" style="--c:${WARNA_CERIA[i % WARNA_CERIA.length]}">
+        <div class="pr-ava">${p.url_foto ? `<img src="${esc(p.url_foto)}">` : '<span>👤</span>'}</div>
+        <div><span class="pr-peran">${esc(p.peran)}</span><h3>${esc(p.nama)}</h3>${p.bio ? `<p>${tebal(p.bio).replace(/\n/g, '<br>')}</p>` : ''}</div></div>`));
+      return;
+    }
     if (!String(g.isi || '').trim()) return;
     halamanBaru(id); tocItems.push({ t: g.nama_bagian, id });
     tambah(papan(g.nama_bagian));
-    teksKeBlok(g.isi).forEach(tambah);
+    teksKeBlok(g.isi).map(h => /pustaka/i.test(n) ? h.replace('class="bk-p', 'class="bk-p pustaka') : h).forEach(tambah);
   };
 
   D.bagian.filter(g => g.posisi === 'awal').forEach(renderBagian);

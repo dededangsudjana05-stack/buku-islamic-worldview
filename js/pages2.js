@@ -489,6 +489,7 @@ Pages.editor = async (el) => {
     try { G = (await API.call('getBagianBuku', { id_buku: id })).data; } catch (err) { main.innerHTML = `<div class="glass card empty"><p>⚠️ ${esc(err.message)}</p></div>`; return; }
     if (pilih !== 'bagian') return;
     main.innerHTML = `
+      <div id="idt-card"></div>
       <div class="glass card"><div class="card-head"><h3>📄 Bagian Awal & Akhir Buku</h3></div>
         <p class="muted small">Bagian <b>otomatis</b> (sampul, petunjuk, daftar isi, daftar CP & TP) dibuat sendiri saat cetak. Bagian lain diisi di bawah — dengan AI atau manual. Bagian yang kosong tidak ikut dicetak.</p></div>
       ${G.bagian.map(g => g.sumber === 'otomatis'
@@ -496,7 +497,9 @@ Pages.editor = async (el) => {
         : `<div class="glass card rubrik-block" data-bg="${esc(g.id_bagian)}">
             <div class="card-head"><div><b>${esc(g.nama_bagian)}</b> <span class="chip chip-sm">${esc(g.posisi)}</span></div>
               <div class="card-actions" style="margin:0"><span class="saved"></span>
-                ${g.sumber === 'AI' ? `<button class="btn btn-gold btn-sm" data-ai-bg>✨ Tulis dengan AI</button>` : ''}</div></div>
+                ${g.sumber === 'AI' ? `<button class="btn btn-gold btn-sm" data-ai-bg>✨ Tulis dengan AI</button>` : ''}
+                ${/pustaka/i.test(g.nama_bagian) ? `<button class="btn btn-ghost btn-sm" data-tpl-pustaka>📚 Isi template</button>` : ''}
+                ${/profil/i.test(g.nama_bagian) ? `<span class="muted small">Boleh kosong — otomatis dari kartu Tim Penyusun di atas</span>` : ''}</div></div>
             ${G.konten[g.id_bagian]?.perlu_cek_dalil === 'Y' ? `<div class="warn-box dalil-box">⚠ Berisi ayat/hadits dari AI — periksa dulu. <button class="btn btn-gold btn-sm" data-dalil>✓ Sudah saya cek</button></div>` : ''}
             <textarea class="isi" placeholder="${g.sumber === 'manual' ? 'Isi manual, mis. daftar pustaka / profil penulis' : 'Kosong — klik Tulis dengan AI'}">${esc(G.konten[g.id_bagian]?.isi || '')}</textarea>
           </div>`).join('')}`;
@@ -526,7 +529,81 @@ Pages.editor = async (el) => {
         try { const r = await API.call('cekDalil', { id_konten: G.konten[idb].id_konten, ok: true }); G.konten[idb] = r.data; $('.dalil-box', blk).remove(); toast(r.message); }
         catch (err) { toast(err.message, 'error'); }
       });
+      $('[data-tpl-pustaka]', blk)?.addEventListener('click', async () => {
+        if (ta.value.trim() && !(await confirmDialog('Tambahkan template di bawah isi yang sudah ada?', 'Ya, tambahkan', false))) return;
+        const agama = /agama|pai|fiqih|imanadabi|qur/i.test(B.mapel.nama_mapel);
+        const tpl = [
+          'Al-Qur\'an dan Terjemahannya. Jakarta: Kementerian Agama Republik Indonesia.',
+          'Badan Standar, Kurikulum, dan Asesmen Pendidikan. (2025). Keputusan Kepala BSKAP Nomor 046/H/KR/2025 tentang Capaian Pembelajaran pada Pendidikan Anak Usia Dini, Jenjang Pendidikan Dasar, dan Jenjang Pendidikan Menengah. Jakarta: Kementerian Pendidikan Dasar dan Menengah.',
+          ...(agama ? ['Keputusan Kepala BKPDM Nomor 020 Tahun 2026 tentang Perubahan atas Keputusan Kepala BSKAP Nomor 046/H/KR/2025 (Capaian Pembelajaran Pendidikan Agama dan Budi Pekerti).'] : []),
+          '(Tambahkan buku, kitab, atau situs lain yang Bapak pakai — format: Nama Penulis. (Tahun). Judul. Kota: Penerbit.)'
+        ].join('\n\n');
+        ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + tpl; autoTinggi(ta); ta.focus(); ta.blur();
+      });
     });
+    formIdentitas();
+  };
+
+  // ===== Identitas buku & tim penyusun =====
+  const formIdentitas = async () => {
+    const box = $('#idt-card', main);
+    if (!box) return;
+    box.innerHTML = `<div class="glass card"><div class="spinner sm"></div></div>`;
+    let I;
+    try { I = (await API.call('getIdentitas', { id_buku: id })).data; } catch (err) { box.innerHTML = ''; toast(err.message, 'error'); return; }
+    let profil = I.profil.map(p => ({ ...p }));
+    const PERAN = ['Penulis', 'Editor', 'Penelaah', 'Ilustrator', 'Desainer', 'Pembimbing'];
+    const draw = () => {
+      box.innerHTML = `
+      <details class="glass card idt" ${I.penulis ? '' : 'open'}>
+        <summary><h3 class="inline-h">📇 Identitas Buku & Tim Penyusun</h3> <span class="muted small">— dicetak di halaman balik sampul & halaman profil</span></summary>
+        <div class="form-grid" style="margin-top:12px">
+          <label>Penulis<input name="penulis" value="${esc(I.penulis)}" placeholder="mis. Dede, S.Pd.I."></label>
+          <label>Editor<input name="editor" value="${esc(I.editor)}"></label>
+          <label>Penelaah / Reviewer<input name="penelaah" value="${esc(I.penelaah)}"></label>
+          <label>Ilustrator<input name="ilustrator" value="${esc(I.ilustrator)}" placeholder="mis. Tim Ilustrasi (dibantu AI)"></label>
+          <label class="span2">Desain sampul & tata letak<input name="desain" value="${esc(I.desain)}"></label>
+          <label>Penerbit<input name="penerbit" value="${esc(I.penerbit)}"></label>
+          <label>Kota<input name="kota" value="${esc(I.kota)}" placeholder="mis. Bandung"></label>
+          <label class="span2">Alamat & kontak<input name="alamat" value="${esc(I.alamat)}" placeholder="alamat sekolah, telepon/WA, email"></label>
+          <label>Tahun terbit<input name="tahun" value="${esc(I.tahun)}"></label>
+          <label>Cetakan / edisi<input name="cetakan" value="${esc(I.cetakan)}"></label>
+          <label class="span2">ISBN <small class="muted">(opsional, kosongkan bila belum ada)</small><input name="isbn" value="${esc(I.isbn)}"></label>
+          <label class="span2">Pernyataan hak cipta<textarea name="hak_cipta" rows="2">${esc(I.hak_cipta)}</textarea></label>
+        </div>
+        <div class="card-head" style="margin-top:14px"><b>👥 Profil Tim Penyusun</b><button class="btn btn-ghost btn-sm" data-add-pr>＋ Tambah orang</button></div>
+        <div class="pr-list">${profil.map((p, i) => `
+          <div class="pr-item" data-i="${i}">
+            <div class="pr-foto">${p.url_foto ? `<img src="${esc(p.url_foto)}">` : '👤'}<button class="btn btn-ghost btn-sm" data-foto="${i}">📷 Foto</button></div>
+            <div class="grow form-grid">
+              <label>Nama lengkap & gelar<input class="pr-nama" value="${esc(p.nama)}"></label>
+              <label>Peran<select class="pr-peran">${PERAN.map(r => `<option ${p.peran === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+              <label class="span2">Riwayat singkat<textarea class="pr-bio" rows="3" placeholder="pendidikan, pengalaman mengajar, jabatan, karya, motto">${esc(p.bio)}</textarea></label>
+            </div>
+            <button class="icon-btn sm" data-del-pr="${i}">✕</button>
+          </div>`).join('') || '<p class="muted small">Belum ada. Klik ＋ Tambah orang.</p>'}</div>
+        <div class="card-actions end"><button class="btn btn-gold" data-save-idt>💾 Simpan Identitas</button></div>
+      </details>`;
+      const sync = () => {
+        $$('.idt [name]', box).forEach(el => { I[el.name] = el.value; });
+        $$('.pr-item', box).forEach(it => { const p = profil[Number(it.dataset.i)]; p.nama = $('.pr-nama', it).value; p.peran = $('.pr-peran', it).value; p.bio = $('.pr-bio', it).value; });
+      };
+      $('[data-add-pr]', box).onclick = () => { sync(); profil.push({ nama: '', peran: profil.length ? 'Editor' : 'Penulis', bio: '', foto: '' }); draw(); box.querySelector('details').open = true; };
+      $$('[data-del-pr]', box).forEach(b => b.onclick = () => { sync(); profil.splice(Number(b.dataset.delPr), 1); draw(); box.querySelector('details').open = true; });
+      $$('[data-foto]', box).forEach(b => b.onclick = async () => {
+        sync();
+        const f = await pilihFile(); if (!f) return;
+        const p = profil[Number(b.dataset.foto)];
+        try { const g = await perkecilGambar(f, 700); const r = await API.call('uploadFotoProfil', { nama: p.nama, ...g }, { loading: 'Mengunggah foto...' }); p.foto = r.data.fileId; p.url_foto = r.data.url; draw(); box.querySelector('details').open = true; toast('Foto terpasang. Jangan lupa klik Simpan Identitas.'); }
+        catch (err) { toast(err.message, 'error'); }
+      });
+      $('[data-save-idt]', box).onclick = async () => {
+        sync();
+        try { const r = await API.call('saveIdentitas', { id_buku: id, data: { ...I, profil } }, { loading: 'Menyimpan...' }); I = r.data; profil = I.profil.map(p => ({ ...p })); toast(r.message); draw(); }
+        catch (err) { toast(err.message, 'error'); }
+      };
+    };
+    draw();
   };
 
   drawSide();
