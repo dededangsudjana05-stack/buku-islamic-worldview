@@ -31,11 +31,22 @@ function pelangi(t) {
 const maskotImg = (url, sisi) => url ? `<img class="msk msk-${sisi}" src="${esc(url)}" alt="">` : '';
 
 /** Ubah teks rubrik menjadi blok HTML. Blok pertama/terakhir diberi tepi kotak */
-function teksKeBlok(teks, tone = '') {
+function teksKeBlok(teks, tone = '', namaRubrik = '') {
   const item = [];
+  const label = String(namaRubrik).toLowerCase().replace(/[^a-z]/g, '');
+  let pertama = true;
   String(teks || '').replace(/\r/g, '').split('\n').forEach(raw => {
     const l = raw.replace(/\s+$/, '');
     if (!l.trim()) return;
+    // buang baris pertama yang hanya mengulang nama rubrik / label "Nilai ..."
+    if (pertama) {
+      pertama = false;
+      const bersih = l.toLowerCase().replace(/\*|:/g, '').trim();
+      const huruf = bersih.replace(/[^a-z]/g, '');
+      if ((label && huruf === label) || /^nilai (qur'?ani|tauhid|adab|hikmah)$/.test(bersih)) return;
+    }
+    const mC = l.match(/^\s*\[( |x|v|✓)?\]\s+(.*)$/i);
+    if (mC) { item.push(c => `<div class="bk-li cek${c}"><span class="bk-box">${mC[1] && mC[1].trim() ? '✓' : ''}</span><span>${tebal(mC[2])}</span></div>`); return; }
     const mB = l.match(/^(\s*)[-•]\s+(.*)$/), mN = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
     const arab = (l.match(/[\u0600-\u06FF]/g) || []).length > l.length * 0.4;
     const g = /^\s*\[gambar:/i.test(l) ? parseGambarFE(l)[0] : null;
@@ -205,7 +216,7 @@ function susunHalaman(D, opsi = {}) {
         tambah(papan('Uji Kemampuan', `Bab ${b.no_bab} · ${b.judul_bab}`));
         tambah(`<div class="ws-nama kwn"><div><span>Nama</span>:<i></i></div><div><span>Kelas</span>:<i></i></div></div>`);
         const pertama = isi.split('\n').map(x => x.trim()).find(x => x && !/^(\[gambar:|[-•]\s|\d+[.)]\s)/i.test(x)) || '';
-        const ins = pertama && pertama.length <= 160 ? pertama : 'Jawablah pertanyaan berikut dengan benar!';
+        const ins = pertama && pertama.length <= 160 && !/^uji kemampuan[!.:]*$/i.test(pertama.replace(/\*/g, '')) ? pertama : 'Jawablah pertanyaan berikut dengan benar!';
         tambah(`<div class="ws-ins kwn">✏️ ${tebal(ins)}</div>`);
         b.soal.forEach((s, i) => {
           const c = WARNA_CERIA[i % WARNA_CERIA.length];
@@ -221,7 +232,7 @@ function susunHalaman(D, opsi = {}) {
       if (!isi) return;
       const tone = toneRubrik(r.nama_rubrik);
       tambah(`<div class="rb-head kwn tone-${tone || 'none'}"><span class="rb-ico">${esc(r.ikon)}</span>${esc(r.nama_rubrik)}<span class="rb-star">⭐</span></div>`);
-      teksKeBlok(isi, tone).forEach(tambah);
+      teksKeBlok(isi, tone, r.nama_rubrik).forEach(tambah);
     });
   });
 

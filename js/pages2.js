@@ -291,7 +291,6 @@ Pages.editor = async (el) => {
         <div class="tp-chips">${(bab.id_tp_terkait || '').split(',').filter(Boolean).map(t => tm[t] ? `<span class="chip" title="${esc(tm[t].deskripsi_tp)}">${esc(tm[t].kode_tp)}</span>` : '').join('') || '<span class="muted small">Belum ada TP dipilih</span>'}</div>
         <div class="card-actions">
           <button class="btn btn-gold" id="bab-ai">✨ ${adaIsi ? 'Tulis Ulang Bab dengan AI' : 'Tulis Bab dengan AI'}</button>
-          ${adaIsi ? `<label class="check small"><input type="checkbox" id="bab-timpa"> timpa juga bagian yang sudah saya edit</label>` : ''}
         </div>
       </div>
       ${!adaIsi ? `<div class="glass card empty"><div class="empty-ic">✨</div><p class="muted">Bab ini masih kosong. Klik <b>Tulis Bab dengan AI</b> (±30–60 detik), atau isi manual di bawah.</p></div>` : ''}
@@ -303,16 +302,7 @@ Pages.editor = async (el) => {
       catch (err) { toast(err.message, 'error'); }
     };
     $('#bab-edit', main).onclick = () => formBab(bab);
-    $('#bab-ai', main).onclick = async () => {
-      const timpa = $('#bab-timpa', main)?.checked;
-      if (adaIsi && !(await confirmDialog(timpa ? 'AI akan menulis ulang SEMUA rubrik, termasuk yang sudah Bapak edit. Lanjut?' : 'AI akan menulis ulang rubrik yang belum Bapak edit. Bagian yang sudah diedit tetap aman. Lanjut?', 'Ya, tulis', false))) return;
-      try {
-        const r = await API.call('aiTulisBab', { id_bab, timpaEdit: timpa }, { loading: 'AI sedang menulis bab... (±30–60 detik)' });
-        toast(r.message);
-        B = (await API.call('getBuku', { id_buku: id })).data; drawSide(); drawBab(id_bab);
-      } catch (err) { toast(err.message, 'error'); }
-    };
-
+    $('#bab-ai', main).onclick = () => perintahAI(id_bab, adaIsi);
     // Rubrik
     $$('.rubrik-block', main).forEach(blk => {
       const id_rubrik = blk.dataset.rubrik;
@@ -369,6 +359,56 @@ Pages.editor = async (el) => {
         D.konten[id_rubrik] = r.data.konten; ta.value = r.data.konten.isi; autoTinggi(ta);
         toast(r.message); stripGambar(blk, D, id_rubrik, bab);
       } catch (err) { toast(err.message, 'error'); }
+    });
+  };
+
+  // ----- Jendela pilihan perintah sebelum AI menulis bab -----
+  const PRESET_AI = [
+    { id: 'subbab', t: 'Bagi materi menjadi 2–3 subbab', p: 'Bagi materi Ayo Memahami menjadi 2–3 subbab bertahap (beri judul subbab dengan **tebal**), dan akhiri setiap subbab dengan 2–3 soal latihan singkat berjudul "Ayo Berlatih".' },
+    { id: 'contoh', t: 'Tambah contoh soal bertahap', p: 'Tambahkan "Contoh" yang diselesaikan langkah demi langkah (1., 2., 3.) sebelum latihan, dari yang paling mudah.' },
+    { id: 'variasi', t: 'Variasi latihan anak (menjodohkan, mewarnai, dll.)', p: 'Variasikan bentuk latihan di Ayo Mencoba: menjodohkan, melingkari, mewarnai, menebalkan angka/huruf, mencentang [ ], benar-salah, dan mengisi titik-titik. Tulis instruksinya jelas.' },
+    { id: 'cerita', t: 'Buka dengan cerita Ahmad & Aisyah', p: 'Awali Pembuka Bab dengan cerita pendek (4–6 kalimat) tentang Ahmad dan Aisyah dalam kehidupan sehari-hari yang memancing rasa ingin tahu.' },
+    { id: 'kisah', t: 'Sisipkan kisah teladan nabi/sahabat', p: 'Sisipkan satu kisah teladan singkat dari Nabi Muhammad ﷺ atau sahabat yang relevan dengan materi; gunakan hanya kisah yang masyhur dan shahih, sebutkan sumbernya.' },
+    { id: 'hots', t: 'Tambah soal cerita bernalar (HOTS)', p: 'Tambahkan 1–2 soal cerita bernalar (HOTS/numerasi-literasi) dengan stimulus cerita atau gambar di Uji Kemampuan dan Pengayaan.' },
+    { id: 'kunci', t: 'Tambah "Kata Kunci" bab', p: 'Di awal Ayo Memahami, tambahkan baris "**Kata Kunci:**" berisi 3–5 kata penting bab ini, lalu jelaskan artinya dengan bahasa anak.' },
+    { id: 'sederhana', t: 'Bahasa lebih sederhana', p: 'Gunakan bahasa yang lebih sederhana lagi: kalimat sangat pendek, satu ide per kalimat, banyak ajakan.' },
+    { id: 'gambar1', t: 'Gambar cukup 1–2 saja', p: 'Cukup 1–2 saran gambar untuk seluruh bab.' },
+    { id: 'gambar3', t: 'Lebih banyak gambar (4–5)', p: 'Sediakan 4–5 saran gambar yang beragam suasana dan komposisinya.' }
+  ];
+  const perintahAI = (id_bab, adaIsi) => {
+    let terakhir = [];
+    try { terakhir = JSON.parse(localStorage.getItem('biw_preset_ai') || '[]'); } catch (e) { }
+    const nSoal = Number(B.buku.kelas) <= 2 ? 5 : 8;
+    openModal({
+      title: `✨ Tulis Bab ${B.bab.find(b => b.id_bab === id_bab)?.no_bab || ''} dengan AI`, wide: true,
+      body: `
+        <p class="muted small">Centang yang Bapak inginkan, atau tulis perintah sendiri. AI akan mengikutinya saat menulis bab ini.</p>
+        <div class="preset-grid">${PRESET_AI.map(p => `<label class="preset ${terakhir.includes(p.id) ? 'on' : ''}"><input type="checkbox" value="${p.id}" ${terakhir.includes(p.id) ? 'checked' : ''}> ${esc(p.t)}</label>`).join('')}</div>
+        <div class="form-grid" style="margin-top:12px">
+          <label>Jumlah soal Uji Kemampuan<input type="number" id="ai-nsoal" min="3" max="20" value="${nSoal}"></label>
+          <div></div>
+          <label class="span2">Perintah tambahan untuk bab ini <small class="muted">(opsional)</small>
+            <textarea id="ai-ins" rows="3" placeholder="mis. tambahkan contoh menghitung butir kurma saat berbuka puasa; gunakan latar pasar; sebutkan nama teman: Umar dan Fatimah"></textarea></label>
+          <label class="span2">Instruksi tetap untuk SEMUA bab buku ini <small class="muted">(tersimpan otomatis)</small>
+            <textarea id="ai-ins-buku" rows="2" placeholder="mis. selalu pakai tokoh Ahmad & Aisyah; contoh bertema kehidupan pesantren; satuan rupiah">${esc(B.instruksi_buku || '')}</textarea></label>
+          ${adaIsi ? `<label class="check span2"><input type="checkbox" id="ai-timpa"> Timpa juga bagian yang sudah saya edit</label>` : ''}
+        </div>`,
+      onOpen: (md) => $$('.preset input', md.el).forEach(c => c.onchange = () => c.parentElement.classList.toggle('on', c.checked)),
+      buttons: [{ label: 'Batal' }, { label: '✨ Tulis Sekarang', cls: 'btn-gold', onClick: async (md) => {
+        const dipilih = $$('.preset input:checked', md.el).map(c => c.value);
+        try { localStorage.setItem('biw_preset_ai', JSON.stringify(dipilih)); } catch (e) { }
+        const instruksi = [...PRESET_AI.filter(p => dipilih.includes(p.id)).map(p => '- ' + p.p), $('#ai-ins', md.el).value.trim() ? '- ' + $('#ai-ins', md.el).value.trim() : ''].filter(Boolean).join('\n');
+        const insBuku = $('#ai-ins-buku', md.el).value;
+        const timpa = $('#ai-timpa', md.el)?.checked;
+        const jumlahSoal = $('#ai-nsoal', md.el).value;
+        md.close();
+        try {
+          const r = await API.call('aiTulisBab', { id_bab, timpaEdit: timpa, instruksi, jumlahSoal, simpanInstruksiBuku: insBuku !== (B.instruksi_buku || '') ? insBuku : undefined },
+            { loading: 'AI sedang menulis bab sesuai perintah... (±30–60 detik)' });
+          toast(r.message);
+          B = (await API.call('getBuku', { id_buku: id })).data; drawSide(); drawBab(id_bab);
+        } catch (err) { toast(err.message, 'error'); }
+      } }]
     });
   };
 

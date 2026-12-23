@@ -616,3 +616,9 @@ details summary { cursor: pointer; margin: 6px 0; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }
 .gb-thumb.putih { background: #fff; }
+.pg .bk-li.cek { align-items: center; }
+.pg .bk-box { width: .5cm; height: .5cm; border: .05cm solid var(--td, var(--warna)); border-radius: .1cm; background: #fff; display: inline-grid; place-items: center; flex-shrink: 0; color: var(--warna); font-weight: 800; font-size: 9pt; margin-right: .1cm; }
+.pg .bk-img { height: 5cm; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+.preset { flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .6); border: 1px solid var(--border); color: var(--text); font-weight: 600; cursor: pointer; }
+.preset.on { background: rgba(242, 136, 122, .16); border-color: rgba(242, 136, 122, .55); }
