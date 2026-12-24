@@ -658,3 +658,13 @@ details summary { cursor: pointer; margin: 6px 0; }
 .pr-item .grow { flex: 1; }
 .pr-foto { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 96px; font-size: 2.4rem; }
 .pr-foto img { width: 84px; height: 100px; object-fit: cover; border-radius: 12px; }
+
+/* gambar tunggal & berdampingan */
+.pg .bk-img { gap: .3cm; }
+.pg .bk-fig { height: 100%; display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; }
+.pg .bk-fig img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: .35cm; border: .12cm solid #fff; box-shadow: 0 .1cm .3cm rgba(0, 0, 0, .12); background: #fff; }
+.pg .bk-img.baris { height: 4.2cm; }
+.pg .bk-fig.ph { border: 2px dashed #c9c1b0; border-radius: .4cm; flex-direction: column; color: #a39b8b; text-align: center; padding: .25cm; background: rgba(255, 255, 255, .7); }
+.pg .bk-fig.ph span { font-size: 22pt; }
+.pg .bk-fig.ph small { font-size: 8pt; }
+.pg .bk-img.ph, .pg .bk-img > img { display: none; }

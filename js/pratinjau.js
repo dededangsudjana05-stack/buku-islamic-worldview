@@ -33,6 +33,7 @@ const maskotImg = (url, sisi) => url ? `<img class="msk msk-${sisi}" src="${esc(
 /** Ubah teks rubrik menjadi blok HTML. Blok pertama/terakhir diberi tepi kotak */
 function teksKeBlok(teks, tone = '', namaRubrik = '') {
   const item = [];
+  const antreGambar = [];
   const label = String(namaRubrik).toLowerCase().replace(/[^a-z]/g, '');
   let pertama = true;
   String(teks || '').replace(/\r/g, '').split('\n').forEach(raw => {
@@ -45,19 +46,38 @@ function teksKeBlok(teks, tone = '', namaRubrik = '') {
       const huruf = bersih.replace(/[^a-z]/g, '');
       if ((label && huruf === label) || /^nilai (qur'?ani|tauhid|adab|hikmah)$/.test(bersih)) return;
     }
+    // penanda gambar boleh di mana saja (di dalam poin, nomor, atau kalimat)
+    const gbr = parseGambarFE(l);
+    if (gbr.length) {
+      const sisa = l.replace(RE_GAMBAR_FE, '').replace(/^\s*([-•]|\d+[.)])\s*$/, '').trim();
+      if (sisa && !/^([-•]|\d+[.)])$/.test(sisa)) { keluarkanGambar(); pushBaris(sisa); }
+      antreGambar.push(...gbr);
+      return;
+    }
+    keluarkanGambar();
+    pushBaris(l);
+  });
+  keluarkanGambar();
+  // gambar berurutan (2–3) ditampilkan berdampingan
+  function keluarkanGambar() {
+    while (antreGambar.length) {
+      const grup = antreGambar.splice(0, 3);
+      const satu = (g, kecil) => g.fileId
+        ? `<div class="bk-fig${kecil ? ' kecil' : ''}"><img src="${urlDrive(g.fileId)}" alt="${esc(g.deskripsi)}"></div>`
+        : `<div class="bk-fig ph${kecil ? ' kecil' : ''}"><span>🖼️</span><small>${esc(g.deskripsi)}</small></div>`;
+      item.push(c => `<div class="bk-img${grup.length > 1 ? ' baris' : ''}${c}">${grup.map(g => satu(g, grup.length > 1)).join('')}</div>`);
+    }
+  }
+  function pushBaris(l) {
     const mC = l.match(/^\s*\[( |x|v|✓)?\]\s+(.*)$/i);
     if (mC) { item.push(c => `<div class="bk-li cek${c}"><span class="bk-box">${mC[1] && mC[1].trim() ? '✓' : ''}</span><span>${tebal(mC[2])}</span></div>`); return; }
     const mB = l.match(/^(\s*)[-•]\s+(.*)$/), mN = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
     const arab = (l.match(/[\u0600-\u06FF]/g) || []).length > l.length * 0.4;
-    const g = /^\s*\[gambar:/i.test(l) ? parseGambarFE(l)[0] : null;
-    if (g) item.push(c => g.fileId
-      ? `<div class="bk-img${c}"><img src="${urlDrive(g.fileId)}" alt="${esc(g.deskripsi)}"></div>`
-      : `<div class="bk-img ph${c}"><span>🖼️</span><small>${esc(g.deskripsi)}</small></div>`);
-    else if (mB) item.push(c => `<div class="bk-li${mB[1].length >= 2 ? ' sub' : ''}${c}"><span class="bk-dot b"></span><span>${tebal(mB[2])}</span></div>`);
+    if (mB) item.push(c => `<div class="bk-li${mB[1].length >= 2 ? ' sub' : ''}${c}"><span class="bk-dot b"></span><span>${tebal(mB[2])}</span></div>`);
     else if (mN) item.push(c => `<div class="bk-li num${c}"><span class="bk-dot">${mN[2]}.</span><span>${tebal(mN[3])}</span></div>`);
     else if (arab) item.push(c => `<p class="bk-arab${c}" dir="rtl">${esc(l.trim())}</p>`);
     else item.push(c => `<p class="bk-p${c}">${tebal(l.trim())}</p>`);
-  });
+  }
   return item.map((f, i) => {
     if (!tone) return f('');
     let c = ` in-box tone-${tone}`;
