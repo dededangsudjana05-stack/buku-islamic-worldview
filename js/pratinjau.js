@@ -69,14 +69,19 @@ function teksKeBlok(teks, tone = '', namaRubrik = '') {
     }
   }
   function pushBaris(l) {
+    // subjudul / kalimat pengantar (diakhiri titik dua) selalu ikut baris sesudahnya
+    const tt = l.trim(), polos = tt.replace(/\*\*/g, '');
+    const subjudul = polos.length <= 90 && (/^\*\*[^*]+\*\*:?$/.test(tt) || /:$/.test(polos) ||
+      /^[A-H][.)]\s+\S/.test(polos) && polos.length <= 60 || /^(ayo|mari)\s+[a-z]+( [a-z]+)?[!.]?$/i.test(polos));
+    const kw = subjudul ? ' kwn' : '';
     const mC = l.match(/^\s*\[( |x|v|✓)?\]\s+(.*)$/i);
     if (mC) { item.push(c => `<div class="bk-li cek${c}"><span class="bk-box">${mC[1] && mC[1].trim() ? '✓' : ''}</span><span>${tebal(mC[2])}</span></div>`); return; }
     const mB = l.match(/^(\s*)[-•]\s+(.*)$/), mN = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
     const arab = (l.match(/[\u0600-\u06FF]/g) || []).length > l.length * 0.4;
-    if (mB) item.push(c => `<div class="bk-li${mB[1].length >= 2 ? ' sub' : ''}${c}"><span class="bk-dot b"></span><span>${tebal(mB[2])}</span></div>`);
-    else if (mN) item.push(c => `<div class="bk-li num${c}"><span class="bk-dot">${mN[2]}.</span><span>${tebal(mN[3])}</span></div>`);
-    else if (arab) item.push(c => `<p class="bk-arab${c}" dir="rtl">${esc(l.trim())}</p>`);
-    else item.push(c => `<p class="bk-p${c}">${tebal(l.trim())}</p>`);
+    if (mB) item.push(c => `<div class="bk-li${kw}${mB[1].length >= 2 ? ' sub' : ''}${c}"><span class="bk-dot b"></span><span>${tebal(mB[2])}</span></div>`);
+    else if (mN) item.push(c => `<div class="bk-li num${kw}${c}"><span class="bk-dot">${mN[2]}.</span><span>${tebal(mN[3])}</span></div>`);
+    else if (arab) item.push(c => `<p class="bk-arab kwn${c}" dir="rtl">${esc(l.trim())}</p>`);
+    else item.push(c => `<p class="bk-p${subjudul ? ' bk-sub' : ''}${kw}${c}">${tebal(l.trim())}</p>`);
   }
   return item.map((f, i) => {
     if (!tone) return f('');
@@ -143,9 +148,54 @@ function susunHalaman(D, opsi = {}) {
     if (akhirLama && akhirLama.classList.contains('in-box')) akhirLama.classList.add('bx-bot');
     tutup(); mulai();
     bawa.forEach(b => cur.body.appendChild(b));
-    if (el.classList.contains('in-box') && !bawa.length) el.classList.add('bx-top', 'bx-cont');
     cur.body.appendChild(el);
+    rapikanAtas();
     if (lebih()) tutup();
+  };
+  // kotak yang bersambung: beri tepi atas di halaman baru
+  const rapikanAtas = () => {
+    const a = cur && cur.body.firstElementChild;
+    if (a && a.classList.contains('in-box') && !a.classList.contains('bx-top')) a.classList.add('bx-top', 'bx-cont');
+  };
+  const jadiEl = (h) => { const t = document.createElement('div'); t.innerHTML = h; return t.firstElementChild; };
+  /** Tambah beberapa blok sebagai satu kesatuan: kalau tidak muat, pindah utuh ke halaman berikutnya.
+      Hanya kalau satu halaman penuh pun tidak cukup, blok dipecah biasa. */
+  // seberapa penuh halaman saat ini (0–1)
+  const terisi = () => {
+    if (!cur || !cur.body.lastElementChild) return 0;
+    const b = cur.body.getBoundingClientRect();
+    return (cur.body.lastElementChild.getBoundingClientRect().bottom - b.top) / (cur.body.clientHeight || 1);
+  };
+  // apakah blok-blok ini muat dalam satu halaman kosong?
+  const muatSehalaman = (list) => {
+    const simpan = cur; mulai(); const uji = cur;
+    list.map(jadiEl).forEach(e => uji.body.appendChild(e));
+    const muat = !lebih(); uji.pg.remove(); cur = simpan;
+    return muat;
+  };
+  const tambahGrup = (list, cobaSaja = false) => {
+    if (list.length <= 1) { list.forEach(tambah); return true; }
+    if (!cur) mulai();
+    const els = list.map(jadiEl);
+    els.forEach(e => cur.body.appendChild(e));
+    if (!lebih()) return true;
+    els.forEach(e => e.remove());
+    // terlalu besar untuk satu halaman → pecah biasa mulai dari halaman ini
+    if (!cur.body.children.length || !muatSehalaman(list)) { if (cobaSaja) return false; list.forEach(tambah); return true; }
+    // pindah utuh ke halaman berikutnya (judul/subjudul terakhir ikut pindah)
+    const bawa = [];
+    while (cur.body.lastElementChild && cur.body.lastElementChild.classList.contains('kwn')) bawa.unshift(cur.body.removeChild(cur.body.lastElementChild));
+    if (cur.body.children.length) {
+      const akhir = cur.body.lastElementChild;
+      if (akhir.classList.contains('in-box')) akhir.classList.add('bx-bot');
+      tutup(); mulai();
+    }
+    bawa.forEach(e => cur.body.appendChild(e));
+    const baru = list.map(jadiEl);
+    baru.forEach(e => cur.body.appendChild(e));
+    rapikanAtas();
+    if (lebih()) { baru.forEach(e => e.remove()); list.forEach(tambah); } // sangat jarang: pecah biasa
+    return true;
   };
   const halamanBaru = (id, cls = '') => { tutup(); mulai(cls); if (id) anchor[id] = pages.length; };
   const halamanUtuh = (html, cls) => { tutup(); pages.push({ html, nomor: false, cls, utuh: true }); };
@@ -279,8 +329,19 @@ function susunHalaman(D, opsi = {}) {
       }
       if (!isi) return;
       const tone = toneRubrik(r.nama_rubrik);
-      tambah(`<div class="rb-head kwn tone-${tone || 'none'}"><span class="rb-ico">${esc(r.ikon)}</span>${esc(r.nama_rubrik)}<span class="rb-star">⭐</span></div>`);
-      teksKeBlok(isi, tone, r.nama_rubrik).forEach(tambah);
+      const kepala = `<div class="rb-head kwn tone-${tone || 'none'}"><span class="rb-ico">${esc(r.ikon)}</span>${esc(r.nama_rubrik)}<span class="rb-star">⭐</span></div>`;
+      const blok = teksKeBlok(isi, tone, r.nama_rubrik);
+      // ayat/hadits: SELALU satu halaman (judul + bacaan Arab + arti + sumber)
+      if (tone === 'qurani' || /ayat|hadits|dalil/i.test(r.nama_rubrik)) { tambahGrup([kepala, ...blok]); return; }
+      // kotak pendek: pindah utuh hanya bila halaman sudah lebih dari setengah terisi
+      if (blok.length <= 8 && terisi() >= 0.5 && tambahGrup([kepala, ...blok], true)) return;
+      // dipecah rapi: judul ikut beberapa baris awal, baris terakhir tidak ditinggal sendirian
+      let n = Math.min(2, blok.length);
+      while (n < blok.length && /\bkwn\b/.test(blok[n - 1].slice(0, 120))) n++;
+      const akhir = blok.length - n >= 4 ? blok.splice(-2) : [];
+      tambahGrup([kepala, ...blok.splice(0, n)]);
+      blok.forEach(tambah);
+      if (akhir.length) tambahGrup(akhir);
     });
   });
 
