@@ -323,6 +323,7 @@ Pages.editor = async (el) => {
         } catch (err) { ind.textContent = '⚠ gagal'; ind.className = 'saved dirty'; toast(err.message, 'error'); }
       };
       $('[data-ulang]', blk)?.addEventListener('click', () => tulisUlang(D, id_rubrik, blk));
+      $('[data-caridalil]', blk)?.addEventListener('click', () => cariDalil(D, id_rubrik, blk, bab, id_bab));
       $('[data-dalil]', blk)?.addEventListener('click', async () => {
         const k = D.konten[id_rubrik];
         try {
@@ -418,6 +419,7 @@ Pages.editor = async (el) => {
         <div class="rb-title"><span class="rb-ic">${esc(r.ikon)}</span><div><b>${esc(r.nama_rubrik)}</b><small class="muted">${esc(r.deskripsi)}</small></div></div>
         <div class="card-actions" style="margin:0">
           <span class="saved">${k ? (k.diedit === 'Y' ? '✎ diedit' : (k.sumber_ai === 'Y' ? '🤖 dari AI' : '')) : ''}</span>
+          ${/ayat|hadits|dalil/i.test(r.nama_rubrik) ? `<button class="btn btn-gold btn-sm" data-caridalil>🔎 Cari Ayat/Hadits</button>` : ''}
           ${k && String(k.isi).trim() ? `<button class="btn btn-ghost btn-sm" data-ulang>↻ Tulis ulang</button>` : ''}
         </div>
       </div>
@@ -442,6 +444,96 @@ Pages.editor = async (el) => {
         if (r.data.perlu_cek_dalil === 'Y' && !$('.dalil-box', blk)) toast('Teks baru berisi ayat/hadits — jangan lupa dicek.', 'info');
         toast(r.message);
       } }]
+    });
+  };
+
+  // ===== Cari Ayat/Hadits: AI memilih, teks Arab & terjemahan diambil dari mushaf =====
+  const buangDalilLama = (teks) => {
+    const L = String(teks || '').split('\n');
+    const arab = (t) => (t.match(/[\u0600-\u06FF]/g) || []).length > t.length * 0.4;
+    const rujukan = (t) => /^\(?\s*(Q\.?\s?S\.|H\.?\s?R\.)[^)]*\)?\.?$/.test(t);
+    const buang = new Set();
+    L.forEach((l, i) => {
+      const t = l.trim();
+      if (!t) return;
+      if (arab(t)) {
+        buang.add(i);
+        // terjemahan tepat di bawah teks Arab (sampai baris rujukan) ikut dibuang
+        for (let j = i + 1; j < Math.min(L.length, i + 4); j++) {
+          const u = L[j].trim(); if (!u) break;
+          if (arab(u)) continue;
+          buang.add(j);
+          if (/(Q\.?\s?S\.|H\.?\s?R\.)/.test(u)) break;
+        }
+      }
+      if (/^(allah\s+(swt\.?\s*)?berfirman|rasulullah|nabi\s+muhammad.*bersabda|maksudnya\s*:)/i.test(t) || rujukan(t)) buang.add(i);
+      if (/^["“”'(]/.test(t) && /(Q\.?\s?S\.|H\.?\s?R\.)/.test(t)) buang.add(i);
+    });
+    return L.filter((_, i) => !buang.has(i)).join('\n').replace(/^\s+/, '').replace(/\n{3,}/g, '\n\n');
+  };
+
+  const cariDalil = (D, id_rubrik, blk, bab, id_bab) => {
+    let kandidat = [];
+    const kartu = (k, i) => `
+      <div class="dl-card ${k.terverifikasi ? 'ok' : 'cek'}">
+        <div class="dl-top">
+          <span class="dl-jenis">${k.jenis === 'hadits' ? '📜 Hadits' : '📖 Ayat Al-Qur\'an'}</span>
+          <b>${esc(k.rujukan)}</b>
+          ${k.terverifikasi ? '<span class="dl-badge ok">✅ Teks dari mushaf</span>' : '<span class="dl-badge cek">⚠ Wajib dicek</span>'}
+          ${k.terpakai ? '<span class="dl-badge">sudah dipakai</span>' : ''}
+        </div>
+        <p class="dl-arab" dir="rtl">${esc(k.arab)}</p>
+        <p class="dl-arti">"${esc(k.terjemahan)}"</p>
+        ${k.maksud_anak ? `<p class="dl-maksud">🧒 Maksudnya: ${esc(k.maksud_anak)}</p>` : ''}
+        ${k.kaitan ? `<p class="muted tiny">💡 ${esc(k.kaitan)}${k.derajat ? ' · Derajat: ' + esc(k.derajat) : ''}</p>` : ''}
+        <div class="card-actions" style="margin:6px 0 0">
+          ${k.tautan ? `<a class="btn btn-ghost btn-sm" href="${esc(k.tautan)}" target="_blank" rel="noopener">${k.jenis === 'hadits' ? '🔍 Cek di Google' : '🔍 Buka di Quran.com'}</a>` : ''}
+          <button class="btn btn-gold btn-sm" data-pakai="${i}">✓ Pakai ini</button>
+        </div>
+      </div>`;
+    openModal({
+      title: '🔎 Cari Ayat / Hadits untuk bab ini', wide: true,
+      body: `<p class="muted small">AI memilih dalil yang sesuai tema bab. Untuk ayat, <b>teks Arab dan terjemahan Kemenag diambil langsung dari mushaf</b> (bukan ditulis AI). Hadits tetap wajib Bapak/Ibu cek.</p>
+        <div class="form-grid">
+          <label>Jenis<select id="dl-jenis"><option value="semua">Ayat & Hadits</option><option value="ayat">Ayat Al-Qur'an saja</option><option value="hadits">Hadits saja</option></select></label>
+          <label>Tema / kata kunci <small class="muted">(opsional)</small><input id="dl-tema" placeholder="mis. bilangan, menghitung nikmat, sedekah"></label>
+        </div>
+        <div class="card-actions" style="margin:10px 0"><button class="btn btn-gold" id="dl-cari">🔎 Cari Dalil</button></div>
+        <div id="dl-hasil"></div>`,
+      onOpen: (md) => {
+        const hasil = $('#dl-hasil', md.el);
+        $('#dl-cari', md.el).onclick = async () => {
+          hasil.innerHTML = loadingCard('AI mencari dalil & mengambil teks mushaf... (±15–30 detik)');
+          try {
+            const r = await API.call('aiCariDalil', { id_bab, jenis: $('#dl-jenis', md.el).value, tema: $('#dl-tema', md.el).value });
+            kandidat = r.data.kandidat;
+            hasil.innerHTML = kandidat.map(kartu).join('') + `<p class="muted tiny" style="margin-top:8px">Tidak cocok? Ubah tema lalu klik <b>Cari Dalil</b> lagi — hasilnya akan berbeda.</p>`;
+            $$('[data-pakai]', hasil).forEach(b => b.onclick = async () => {
+              const k = kandidat[Number(b.dataset.pakai)];
+              const ta = $('textarea.isi', blk);
+              const sisa = buangDalilLama(ta.value);
+              ta.value = k.teks + (sisa.trim() ? '\n\n' + sisa : '');
+              autoTinggi(ta);
+              ta.dispatchEvent(new Event('blur'));
+              setTimeout(async () => {
+                try {
+                  const kk = D.konten[id_rubrik];
+                  if (kk) { const r2 = await API.call('cekDalil', { id_konten: kk.id_konten, ok: false }); D.konten[id_rubrik] = r2.data; }
+                  if (!$('.dalil-box', blk)) $('textarea.isi', blk).insertAdjacentHTML('beforebegin', `<div class="warn-box dalil-box">⚠ Dalil baru dipasang: ${esc(k.rujukan)}. Periksa dulu, lalu klik <b>✓ Sudah saya cek</b> di sini. <button class="btn btn-gold btn-sm" data-dalil2>✓ Sudah saya cek</button></div>`);
+                  $('.ok-box', blk)?.remove();
+                  $('[data-dalil2]', blk)?.addEventListener('click', async () => {
+                    const r3 = await API.call('cekDalil', { id_konten: D.konten[id_rubrik].id_konten, ok: true });
+                    D.konten[id_rubrik] = r3.data; $('.dalil-box', blk).outerHTML = `<div class="ok-box small">✅ Ayat/hadits sudah dicek</div>`; toast(r3.message);
+                  });
+                } catch (e) { }
+              }, 1500);
+              toast(`Dipasang: ${k.rujukan}. Teks lama diganti, penjelasan di bawahnya tetap.`);
+              md.close();
+            });
+          } catch (err) { hasil.innerHTML = `<div class="warn-box">${esc(err.message)}</div>`; }
+        };
+      },
+      buttons: [{ label: 'Tutup' }]
     });
   };
 
