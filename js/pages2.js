@@ -324,6 +324,7 @@ Pages.editor = async (el) => {
       };
       $('[data-ulang]', blk)?.addEventListener('click', () => tulisUlang(D, id_rubrik, blk));
       $('[data-caridalil]', blk)?.addEventListener('click', () => cariDalil(D, id_rubrik, blk, bab, id_bab));
+      $('[data-keg]', blk)?.addEventListener('click', () => sisipKegiatan($('textarea.isi', blk)));
       $('[data-dalil]', blk)?.addEventListener('click', async () => {
         const k = D.konten[id_rubrik];
         try {
@@ -426,7 +427,8 @@ Pages.editor = async (el) => {
       ${k && k.perlu_cek_dalil === 'Y' ? `<div class="warn-box dalil-box">⚠ Bagian ini berisi ayat/hadits dari AI. Periksa teks Arab, terjemahan, dan rujukannya. <button class="btn btn-gold btn-sm" data-dalil>✓ Sudah saya cek</button></div>` : ''}
       <textarea class="isi" placeholder="Belum ada isi. Ketik di sini atau gunakan AI.">${esc(k ? k.isi : '')}</textarea>
       <div class="img-strip"></div>
-      <p class="muted tiny">Format: baris kosong = paragraf baru · "- " = poin · "1. " = langkah · **tebal** · [Gambar: ...] = gambar (jangan hapus bagian "| id=..." bila gambar sudah diunggah)</p>
+      <div class="keg-bar"><button class="btn btn-ghost btn-sm" data-keg>🧩 Sisipkan kegiatan</button>
+        <span class="muted tiny">Format: baris kosong = paragraf baru · "- " = poin · "1. " = langkah · **tebal** · [Gambar: ...] = gambar (jangan hapus bagian "| id=..." bila gambar sudah diunggah)</span></div>
     </div>`;
 
   const tulisUlang = (D, id_rubrik, blk) => {
@@ -444,6 +446,36 @@ Pages.editor = async (el) => {
         if (r.data.perlu_cek_dalil === 'Y' && !$('.dalil-box', blk)) toast('Teks baru berisi ayat/hadits — jangan lupa dicek.', 'info');
         toast(r.message);
       } }]
+    });
+  };
+
+  // ===== Sisipkan lembar kegiatan (digambar otomatis di pratinjau & PDF) =====
+  const TEMPLATE_KEG = [
+    ['🍎 Benda untuk dihitung', 'Hitung apelnya!\n[benda: 🍎×5]'],
+    ['➕ Penjumlahan bergambar', 'Ayo hitung semuanya!\n[benda: 🍎×3 + 🍎×2 = ?]'],
+    ['⚖️ Bandingkan banyak benda', 'Mana yang lebih banyak? Lingkari!\n[benda: 🍬×4 vs 🍬×7]'],
+    ['✏️ Angka untuk ditebalkan', 'Tebalkan angkanya!\n[tebalkan: 1 2 3 4 5]'],
+    ['⭕ Deretan angka dilingkari', 'Lingkari semua angka 5!\n[deret: 3 5 1 5 8 5]'],
+    ['🔗 Menjodohkan', 'Tarik garis dari benda ke angka yang pas!\n[jodohkan: 🍎×3=3; 🍌×5=5; ⚽×2=2]'],
+    ['🎨 Bentuk untuk diwarnai', 'Warnai 4 bintang saja!\n[warnai: bintang×6]'],
+    ['📏 Garis bilangan', 'Isi angka yang hilang!\n[garis-bilangan: 0-10 | kosong 3,7]'],
+    ['🔢 Kalimat matematika + kotak', 'Isi kotaknya!\n[kotak: 4 + 2 = □]'],
+    ['📊 Tabel turus', 'Hitung dan catat dengan turus!\n[turus: 🍎 Apel, 🍌 Pisang, ⚽ Bola]']
+  ];
+  const sisipKegiatan = (ta) => {
+    const md = openModal({
+      title: '🧩 Sisipkan lembar kegiatan', wide: true,
+      body: `<p class="muted small">Pilih jenis kegiatan. Teksnya disisipkan di posisi kursor dan bisa Bapak/Ibu ubah (benda, angka, jumlah). Di pratinjau & PDF akan tergambar otomatis.</p>
+        <div class="preset-grid">${TEMPLATE_KEG.map((t, i) => `<button class="preset" data-t="${i}">${esc(t[0])}<small class="muted" style="display:block;font-weight:400">${esc(t[1].split('\n')[1])}</small></button>`).join('')}</div>`,
+      buttons: [{ label: 'Tutup' }]
+    });
+    $$('[data-t]', md.el).forEach(b => b.onclick = () => {
+      const t = TEMPLATE_KEG[Number(b.dataset.t)][1];
+      const pos = ta.selectionStart ?? ta.value.length;
+      const pre = ta.value.slice(0, pos), post = ta.value.slice(pos);
+      ta.value = pre + (pre && !pre.endsWith('\n') ? '\n' : '') + t + '\n' + post;
+      autoTinggi(ta); ta.focus(); ta.dispatchEvent(new Event('blur'));
+      md.close(); toast('Kegiatan disisipkan. Ubah benda/angkanya sesuai kebutuhan.');
     });
   };
 

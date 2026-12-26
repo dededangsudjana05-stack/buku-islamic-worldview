@@ -10,7 +10,103 @@ function parseGambarFE(teks) {
   return out;
 }
 const urlDrive = (id) => id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1200` : '';
-const tebal = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const tebal = (s) => esc(String(s == null ? '' : s).replace(/`+/g, ''))
+  .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+  .replace(/\[( |x|v|✓|√)?\]/gi, (m, a) => `<span class="bk-box in">${a && a.trim() ? '✓' : ''}</span>`)
+  .replace(/□/g, '<span class="kg-kotak in"></span>');
+
+// =====================================================================
+// LEMBAR KEGIATAN — penanda yang digambar otomatis oleh aplikasi
+//   [benda: 🍎×3 + 🍎×2 = ?]     benda untuk dihitung (boleh + − = vs ?)
+//   [tebalkan: 1 2 3 4 5]        angka putus-putus untuk ditebalkan
+//   [deret: 3 5 1 5 8 5]         deretan angka untuk dilingkari
+//   [jodohkan: 🍎×3=3; 🍌×5=5]   kiri benda, kanan angka diacak, tarik garis
+//   [warnai: bintang×6]          bentuk kosong untuk diwarnai (bintang, lingkaran, kotak, segitiga, hati, persegi panjang)
+//   [garis-bilangan: 0-10 | kosong 3,7]
+//   [turus: 🍎 Apel, 🍌 Pisang]  tabel turus
+//   [kotak: 3 + 2 = □]           kalimat matematika dengan kotak jawaban
+// =====================================================================
+const RE_KEG = /\[(benda|tebalkan|deret|jodohkan|warnai|garis[- ]bilangan|turus|kotak)\s*:\s*([^\]]*)\]/gi;
+const acakStabil = (arr, kunci) => { let h = 0; for (const ch of String(kunci)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { h = (h * 1103515245 + 12345) >>> 0; const j = h % (i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const grupBenda = (tok) => {
+  const m = String(tok).trim().match(/^(.+?)\s*[×xX*]\s*(\d{1,2})$/);
+  if (!m) return null;
+  const n = Math.min(20, Number(m[2])), e = esc(m[1].trim());
+  let isi = '';
+  for (let i = 0; i < n; i++) isi += `<span>${e}</span>`;
+  return `<span class="kg-grup" style="--k:${Math.max(1, Math.min(5, n))}">${isi}</span>`;
+};
+const BENTUK = {
+  bintang: '<polygon points="50,6 61,38 95,38 67,58 78,92 50,71 22,92 33,58 5,38 39,38"/>',
+  lingkaran: '<circle cx="50" cy="50" r="42"/>', bulat: '<circle cx="50" cy="50" r="42"/>',
+  kotak: '<rect x="10" y="10" width="80" height="80" rx="4"/>', persegi: '<rect x="10" y="10" width="80" height="80" rx="4"/>',
+  segitiga: '<polygon points="50,8 94,90 6,90"/>',
+  hati: '<path d="M50 88 C10 60 4 34 22 20 C36 9 48 18 50 28 C52 18 64 9 78 20 C96 34 90 60 50 88Z"/>',
+  'persegi panjang': '<rect x="4" y="25" width="92" height="50" rx="4"/>'
+};
+function kegiatanHtml(jenis, spec) {
+  jenis = jenis.toLowerCase().replace(' ', '-');
+  spec = String(spec || '').trim();
+  if (jenis === 'benda' || jenis === 'kotak') {
+    const toks = spec.split(/\s*(\+|−|–|-|=|\bvs\b|,|\?|□|\.\.\.)\s*/i).filter(t => t && t.trim());
+    const isi = toks.map(t => {
+      const g = grupBenda(t);
+      if (g) return g;
+      if (/^(\?|□|\.\.\.)$/.test(t)) return '<span class="kg-kotak"></span>';
+      if (/^(\+|−|–|-|=)$/.test(t)) return `<span class="kg-op">${t === '-' || t === '–' ? '−' : esc(t)}</span>`;
+      if (/^vs$/i.test(t)) return '<span class="kg-op kecil">dan</span>';
+      if (t === ',') return '<span class="kg-jeda"></span>';
+      return `<span class="kg-angka">${esc(t)}</span>`;
+    }).join('');
+    return `<div class="kg kg-benda">${isi}</div>`;
+  }
+  if (jenis === 'tebalkan') {
+    const toks = [];
+    spec.split(/[\s,]+/).filter(Boolean).forEach(t => { const m = t.match(/^(.+?)[×x](\d+)$/); if (m) for (let i = 0; i < Math.min(12, +m[2]); i++) toks.push(m[1]); else toks.push(t); });
+    return `<div class="kg kg-tebal">${toks.slice(0, 14).map(t => `<svg viewBox="0 0 ${36 * Math.max(1, t.length)} 60"><text x="50%" y="50" text-anchor="middle">${esc(t)}</text></svg>`).join('')}</div>`;
+  }
+  if (jenis === 'deret') return `<div class="kg kg-deret">${spec.split(/[\s,]+/).filter(Boolean).slice(0, 16).map(t => `<span>${esc(t)}</span>`).join('')}</div>`;
+  if (jenis === 'jodohkan') {
+    const pas = spec.split(/\s*;\s*/).map(x => x.split('=')).filter(x => x.length === 2).slice(0, 6);
+    const kanan = acakStabil(pas.map(x => x[1].trim()), spec);
+    const baris = pas.map((x, i) => `<div class="kg-jd-baris"><div class="kg-jd-kiri">${grupBenda(x[0]) || esc(x[0])}<i></i></div><div class="kg-jd-kanan"><i></i><span class="kg-angka">${esc(kanan[i])}</span></div></div>`);
+    return `<div class="kg kg-jodoh">${baris.join('')}</div>`;
+  }
+  if (jenis === 'warnai') {
+    return `<div class="kg kg-warna">${spec.split(/\s*,\s*/).map(t => {
+      const m = t.match(/^(.+?)\s*[×x]\s*(\d+)$/); const nama = (m ? m[1] : t).trim().toLowerCase(); const n = m ? Math.min(12, +m[2]) : 1;
+      const g = BENTUK[nama] || BENTUK.lingkaran;
+      return Array.from({ length: n }, () => `<svg viewBox="0 0 100 100">${g}</svg>`).join('');
+    }).join('<span class="kg-jeda"></span>')}</div>`;
+  }
+  if (jenis === 'garis-bilangan') {
+    const [rentang, opsi = ''] = spec.split('|');
+    const m = rentang.match(/(\d+)\s*[-–]\s*(\d+)/) || [0, 0, 10];
+    const a = +m[1], b = Math.min(+m[2], a + 20);
+    const kosong = ((opsi.match(/kosong\s*([\d,\s]+)/i) || [])[1] || '').split(/[\s,]+/).filter(Boolean).map(Number);
+    const n = b - a, W = 1000, pad = 30, step = (W - 2 * pad) / Math.max(1, n);
+    let g = `<line x1="${pad - 15}" y1="40" x2="${W - pad + 15}" y2="40"/>`;
+    for (let i = 0; i <= n; i++) {
+      const x = pad + i * step, v = a + i;
+      g += `<line x1="${x}" y1="30" x2="${x}" y2="50"/>`;
+      g += kosong.includes(v) ? `<rect x="${x - 17}" y="58" width="34" height="34" rx="6" class="kosong"/>` : `<text x="${x}" y="86" text-anchor="middle">${v}</text>`;
+    }
+    return `<div class="kg kg-gb"><svg viewBox="0 0 ${W} 100" preserveAspectRatio="xMidYMid meet">${g}</svg></div>`;
+  }
+  if (jenis === 'turus') {
+    const rows = spec.split(/\s*,\s*/).filter(Boolean).slice(0, 4);
+    return `<div class="kg kg-turus"><table><tr><th>Benda</th><th>Turus</th><th>Banyak</th></tr>${rows.map(r => `<tr><td>${esc(r)}</td><td></td><td></td></tr>`).join('')}</table></div>`;
+  }
+  return '';
+}
+/** Teks satu baris → [teks tanpa penanda, daftar html kegiatan] */
+function pisahKegiatan(l) {
+  const keg = [];
+  const sisa = String(l).replace(RE_KEG, (m, j, sp) => { keg.push(kegiatanHtml(j, sp)); return ''; });
+  return [sisa, keg];
+}
+/** Teks soal: kalimat + gambar kegiatan */
+const soalHtml = (t) => { const [sisa, keg] = pisahKegiatan(t); return `<p>${tebal(sisa.trim())}</p>${keg.join('')}`; };
 
 const WARNA_CERIA = ['#f06292', '#42a5f5', '#66bb6a', '#ab47bc', '#ffa726', '#26c6da'];
 const WARNA_JUDUL = ['#ec407a', '#ffb300', '#43a047', '#1e88e5', '#8e24aa', '#fb8c00', '#00acc1'];
@@ -55,6 +151,13 @@ function teksKeBlok(teks, tone = '', namaRubrik = '') {
       return;
     }
     keluarkanGambar();
+    const [sisaK, keg] = pisahKegiatan(l);
+    if (keg.length) {
+      const teksK = sisaK.replace(/^\s*([-•]|\d+[.)])\s*$/, '').trim();
+      if (teksK && teksK.replace(/^\s*([-•]|\d+[.)])\s*/, '').trim()) pushBaris(sisaK.replace(/\s+$/, ''));
+      keg.forEach(h => item.push(c => h.replace('class="kg ', `class="kg${c} `)));
+      return;
+    }
     pushBaris(l);
   });
   keluarkanGambar();
@@ -69,12 +172,16 @@ function teksKeBlok(teks, tone = '', namaRubrik = '') {
     }
   }
   function pushBaris(l) {
+    l = String(l).replace(/`+/g, '');
+    // "kalimat. [ ] Aku sudah bisa ..." → dua baris
+    const mPisah = l.match(/^(.*?[.!?:])\s+(\[( |x|v|✓|√)?\]\s+.+)$/i);
+    if (mPisah && mPisah[1].trim()) { pushBaris(mPisah[1]); pushBaris(mPisah[2]); return; }
     // subjudul / kalimat pengantar (diakhiri titik dua) selalu ikut baris sesudahnya
     const tt = l.trim(), polos = tt.replace(/\*\*/g, '');
     const subjudul = polos.length <= 90 && (/^\*\*[^*]+\*\*:?$/.test(tt) || /:$/.test(polos) ||
       /^[A-H][.)]\s+\S/.test(polos) && polos.length <= 60 || /^(ayo|mari)\s+[a-z]+( [a-z]+)?[!.]?$/i.test(polos));
     const kw = subjudul ? ' kwn' : '';
-    const mC = l.match(/^\s*\[( |x|v|✓)?\]\s+(.*)$/i);
+    const mC = l.match(/^\s*\[( |x|v|✓|√)?\]\s+(.*)$/i);
     if (mC) { item.push(c => `<div class="bk-li cek${c}"><span class="bk-box">${mC[1] && mC[1].trim() ? '✓' : ''}</span><span>${tebal(mC[2])}</span></div>`); return; }
     const mB = l.match(/^(\s*)[-•]\s+(.*)$/), mN = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
     const arab = (l.match(/[\u0600-\u06FF]/g) || []).length > l.length * 0.4;
@@ -173,6 +280,12 @@ function susunHalaman(D, opsi = {}) {
     const muat = !lebih(); uji.pg.remove(); cur = simpan;
     return muat;
   };
+  // halaman yang baru terisi sedikit diberi ruang coret-coret/menggambar agar tidak kosong melompong
+  const isiSisa = () => {
+    if (!cur || !cur.body.lastElementChild) return;
+    const t = terisi();
+    if (t > 0 && t < 0.62) cur.body.insertAdjacentHTML('beforeend', `<div class="ruang-catat"><span>✏️ Ruang Coret-coret &amp; Menggambar</span></div>`);
+  };
   const tambahGrup = (list, cobaSaja = false) => {
     if (list.length <= 1) { list.forEach(tambah); return true; }
     if (!cur) mulai();
@@ -236,7 +349,7 @@ function susunHalaman(D, opsi = {}) {
       </div>
       <div class="idt-tim">
         ${timRow('Penulis', I.penulis)}${timRow('Editor', I.editor)}${timRow('Penelaah', I.penelaah)}${timRow('Ilustrator', I.ilustrator)}${timRow('Desain Sampul & Tata Letak', I.desain)}
-        ${!I.penulis && !I.editor ? '<p class="idt-kosong">(Isi tim penyusun di Editor → Bagian awal & akhir → Identitas Buku)</p>' : ''}
+        ${!I.penulis && !I.editor ? ['Penulis', 'Editor', 'Ilustrator'].map(k => `<div class="idt-row"><span>${k}</span><b class="idt-garis"></b></div>`).join('') : ''}
       </div>
       <div class="idt-bawah">
         <div class="idt-penerbit"><span>Diterbitkan oleh</span><b>${esc(I.penerbit || D.sekolah)}</b>${I.alamat ? `<small>${esc(I.alamat)}</small>` : ''}</div>
@@ -255,7 +368,7 @@ function susunHalaman(D, opsi = {}) {
       halamanBaru(id); tocItems.push({ t: 'Petunjuk Penggunaan Buku', id });
       tambah(papan('Petunjuk Penggunaan Buku'));
       tambah(`<div class="ws-ins kwn">Setiap bab memiliki bagian-bagian berikut. Perhatikan ikonnya, ya!</div>`);
-      D.rubrik.forEach(r => tambah(`<div class="pet-row tone-${toneRubrik(r.nama_rubrik) || 'none'}"><span class="pet-ic">${esc(r.ikon)}</span><div><b>${esc(r.nama_rubrik)}</b><small>${esc(r.deskripsi)}</small></div></div>`));
+      tambah(`<div class="pet-grid">${D.rubrik.map(r => `<div class="pet-row tone-${toneRubrik(r.nama_rubrik) || 'none'}"><span class="pet-ic">${esc(r.ikon)}</span><div><b>${esc(r.nama_rubrik)}</b><small>${esc(r.deskripsi)}</small></div></div>`).join('')}</div>`);
       return;
     }
     if (n.includes('daftar isi')) {
@@ -310,6 +423,7 @@ function susunHalaman(D, opsi = {}) {
       if (uji) {
         if (!isi && !b.soal.length) return;
         // ===== LEMBAR LATIHAN (halaman baru, gaya LKS) =====
+        isiSisa();
         halamanBaru('', 'pg-ws');
         tambah(papan('Uji Kemampuan', `Bab ${b.no_bab} · ${b.judul_bab}`));
         tambah(`<div class="ws-nama kwn"><div><span>Nama</span>:<i></i></div><div><span>Kelas</span>:<i></i></div></div>`);
@@ -322,7 +436,7 @@ function susunHalaman(D, opsi = {}) {
             ? `<div class="sl-opsi">${(s.opsi || []).map((o, j) => `<span><b>${String.fromCharCode(97 + j)}.</b> ${esc(String(o).replace(/^[a-e][.)]\s*/i, ''))}</span>`).join('')}</div>`
             : `<div class="sl-jawab">${s.tipe === 'uraian' ? '<i></i><i></i>' : '<i></i>'}</div>`;
           const kunci = opsi.guru && (s.kunci || s.pembahasan) ? `<div class="sl-kunci">✔ Kunci: ${esc(s.kunci || '-')}${s.pembahasan ? ' — ' + esc(s.pembahasan) : ''}</div>` : '';
-          tambah(`<div class="ws-soal" style="--c:${c}">${bunga((i + 1) + '.', c)}<div class="ws-q"><p>${tebal(s.pertanyaan)}</p>${jawab}${kunci}</div></div>`);
+          tambah(`<div class="ws-soal" style="--c:${c}">${bunga((i + 1) + '.', c)}<div class="ws-q">${soalHtml(s.pertanyaan)}${jawab}${kunci}</div></div>`);
         });
         tambah(`<div class="ws-end">❤ Selamat Mengerjakan! ❤</div>`);
         return;
@@ -343,13 +457,14 @@ function susunHalaman(D, opsi = {}) {
       blok.forEach(tambah);
       if (akhir.length) tambahGrup(akhir);
     });
+    isiSisa();
   });
 
   D.bagian.filter(g => g.posisi === 'akhir').forEach(renderBagian);
   tutup();
 
   // ===== SAMPUL BELAKANG (jumlah halaman genap) =====
-  if ((pages.length + 1) % 2 === 1) pages.push({ html: '', nomor: false, cls: 'pg-kosong' });
+  if ((pages.length + 1) % 2 === 1) pages.push({ html: `<div class="catatan-hal"><h2>📝 Catatanku</h2>${'<i></i>'.repeat(14)}</div>`, nomor: true, cls: 'pg-catatan' });
   pages.push({ html: `
     <div class="cover2 back" style="--warna:${warna}">
       <div class="cv-sun"></div><div class="cv-clouds"></div><div class="cv-grass"></div>
@@ -405,7 +520,9 @@ Pages.pratinjau = async (el) => {
   catch (err) { $('#fb-wrap', el).innerHTML = `<p>⚠️ ${esc(err.message)}</p>`; return; }
   D.lebar = Number(String(D.buku.lebar_cm).replace(',', '.')) || 17.6;
   D.tinggi = Number(String(D.buku.tinggi_cm).replace(',', '.')) || 25;
-  D.fs = Number(D.buku.ukuran_font || 13);
+  // kelas rendah: huruf minimal 14 pt (pembaca pemula), kelas 3–4 minimal 12 pt
+  const minFs = Number(D.buku.kelas) <= 2 ? 14 : Number(D.buku.kelas) <= 4 ? 12 : 11;
+  D.fs = Math.max(Number(D.buku.ukuran_font) || 13, minFs);
   try { await document.fonts.ready; } catch (e) { }
 
   let pages = [], flipped = 0, single = false, idx = 0;
@@ -519,13 +636,20 @@ async function cetakPdf(pages, D, guru) {
   st.id = 'print-style';
   st.textContent = `@page { size: ${D.lebar}cm ${D.tinggi}cm; margin: 0; }`;
   document.head.appendChild(st);
-  showLoading(true, 'Menyiapkan gambar untuk PDF...');
-  await Promise.all($$('img', root).map(img => img.complete ? 0 : new Promise(r => { img.onload = img.onerror = r; })));
+  // gambar isi cukup 800 px (±250 dpi di halaman B5) → PDF lebih ringan & cepat; sampul tetap tajam
+  $$('img', root).forEach(img => {
+    if (img.closest('.cover2, .pg-cover')) return;
+    if (/drive\.google\.com\/thumbnail/.test(img.src)) img.src = img.src.replace(/sz=w\d+/, 'sz=w800');
+  });
+  showLoading(true, `Menyiapkan ${pages.length} halaman untuk PDF...`);
+  await Promise.all($$('img', root).map(img => (img.complete ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; }))
+    .then(() => img.decode ? img.decode().catch(() => { }) : 0)));
+  if (document.fonts && document.fonts.ready) await document.fonts.ready;
   showLoading(false);
   document.body.classList.add('printing');
   const lama = document.title;
   document.title = D.buku.judul + (guru ? ' - Buku Guru' : ' - Buku Siswa');
-  toast('Di jendela cetak, pilih Tujuan: "Simpan sebagai PDF", lalu klik Simpan.', 'info');
+  toast(`Di jendela cetak pilih "Simpan sebagai PDF". Pratinjau ${pages.length} halaman butuh ±1 menit — tunggu sampai muncul, jangan diklik ulang.`, 'info');
   setTimeout(() => {
     window.print();
     document.body.classList.remove('printing');
